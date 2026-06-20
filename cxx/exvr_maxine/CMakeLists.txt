@@ -1,0 +1,130 @@
+cmake_minimum_required(VERSION 3.24)
+
+project(exvr_maxine LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 23)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+
+include(FetchContent)
+
+set(PYBIND11_FINDPYTHON ON)
+
+if(NOT DEFINED ARSDK_SAMPLES_ROOT OR ARSDK_SAMPLES_ROOT STREQUAL "")
+  set(ARSDK_SAMPLES_ROOT "${CMAKE_CURRENT_LIST_DIR}/../example/AR-SDK-Samples")
+endif()
+
+list(APPEND CMAKE_MODULE_PATH "${ARSDK_SAMPLES_ROOT}/cmake")
+
+if(NOT DEFINED ARSDK_ROOT)
+  set(ARSDK_ROOT "")
+endif()
+
+if((NOT ARSDK_ROOT OR ARSDK_ROOT STREQUAL "") AND DEFINED ENV{ARSDK_ROOT})
+  file(TO_CMAKE_PATH "$ENV{ARSDK_ROOT}" EXVR_ARSDK_ROOT_FROM_ENV)
+  set(ARSDK_ROOT "${EXVR_ARSDK_ROOT_FROM_ENV}")
+  message(STATUS "Using ARSDK_ROOT from environment: ${ARSDK_ROOT}")
+endif()
+
+if(NOT ARSDK_ROOT OR ARSDK_ROOT STREQUAL "")
+  message(FATAL_ERROR
+    "NVIDIA AR SDK was not found. Set ARSDK_ROOT to the SDK root directory, "
+    "for example: set ARSDK_ROOT=E:\\code\\nv\\ARSDK or pass -DARSDK_ROOT=E:/code/nv/ARSDK.")
+endif()
+
+if(NOT EXISTS "${ARSDK_ROOT}/nvar/include/nvAR.h")
+  message(FATAL_ERROR
+    "ARSDK_ROOT is set to '${ARSDK_ROOT}', but '${ARSDK_ROOT}/nvar/include/nvAR.h' does not exist. "
+    "Please point ARSDK_ROOT at the NVIDIA AR SDK root directory.")
+endif()
+
+if(WIN32)
+  if(NOT EXISTS "${ARSDK_ROOT}/bin/nvARPose.dll" AND NOT EXISTS "${ARSDK_ROOT}/lib/nvARPose.dll")
+    message(FATAL_ERROR
+      "ARSDK_ROOT is set to '${ARSDK_ROOT}', but nvARPose.dll was not found under bin/ or lib/. "
+      "Please verify the NVIDIA AR SDK installation.")
+  endif()
+endif()
+
+if(EXISTS "${ARSDK_SAMPLES_ROOT}/external/CMakeLists.txt")
+  add_subdirectory("${ARSDK_SAMPLES_ROOT}/external" "${CMAKE_BINARY_DIR}/arsdk_samples_external")
+endif()
+
+find_package(ARSDK REQUIRED)
+
+if(TARGET OpenCV)
+  set(EXVR_OPENCV_TARGET OpenCV)
+elseif(TARGET opencv346)
+  set(EXVR_OPENCV_TARGET opencv346)
+else()
+  find_package(OpenCV REQUIRED COMPONENTS core imgproc)
+  add_library(exvr_opencv INTERFACE)
+  target_include_directories(exvr_opencv INTERFACE ${OpenCV_INCLUDE_DIRS})
+  target_link_libraries(exvr_opencv INTERFACE ${OpenCV_LIBRARIES})
+  set(EXVR_OPENCV_TARGET exvr_opencv)
+endif()
+
+if(NOT TARGET nvARBodyPoseEstimation)
+  message(FATAL_ERROR "AR SDK feature nvARBodyPoseEstimation was not found. Install the Body Pose Estimation feature first.")
+endif()
+if(NOT TARGET nvARBodyDetection)
+  message(FATAL_ERROR "AR SDK feature nvARBodyDetection was not found. Install the Body Detection feature first.")
+endif()
+
+FetchContent_Declare(
+  pybind11
+  GIT_REPOSITORY https://github.com/pybind/pybind11.git
+  GIT_TAG v2.13.6
+  GIT_SHALLOW TRUE
+)
+FetchContent_MakeAvailable(pybind11)
+
+pybind11_add_module(exvr_maxine
+  src/pybind_module.cpp
+  src/maxine_body.cpp
+  src/runtime_globals.cpp
+)
+
+target_include_directories(exvr_maxine PRIVATE
+  ${CMAKE_CURRENT_SOURCE_DIR}/include
+  ${ARSDK_SAMPLES_ROOT}/utils
+  ${OpenCV_INCLUDE_DIRS}
+)
+
+target_link_libraries(exvr_maxine PRIVATE
+  ${EXVR_OPENCV_TARGET}
+  ${CMAKE_DL_LIBS}
+  nvARPose
+  NVCVImage
+  nvARBodyDetection
+  nvARBodyPoseEstimation
+)
+
+target_compile_definitions(exvr_maxine PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+
+if(MSVC)
+  target_compile_options(exvr_maxine PRIVATE /W4 /permissive-)
+else()
+  target_compile_options(exvr_maxine PRIVATE -Wall -Wextra -Wpedantic)
+endif()
+
+function(exvr_copy_runtime_dir target dir)
+  if(dir AND EXISTS "${dir}")
+    add_custom_command(TARGET ${target} POST_BUILD
+      COMMAND ${CMAKE_COMMAND} -E copy_directory
+      "${dir}"
+      "$<TARGET_FILE_DIR:${target}>"
+      VERBATIM)
+  endif()
+endfunction()
+
+if(WIN32)
+  get_target_property(EXVR_NVAR_DLL_DIR nvARPose DYNAMIC_LIBRARY_DIR)
+  get_target_property(EXVR_BODY_DETECTION_DLL_DIR nvARBodyDetection INTERFACE_DYNAMIC_LIBRARY_DIRECTORY)
+  get_target_property(EXVR_BODY_DLL_DIR nvARBodyPoseEstimation INTERFACE_DYNAMIC_LIBRARY_DIRECTORY)
+  get_target_property(EXVR_OPENCV_DLL_DIR ${EXVR_OPENCV_TARGET} DYNAMIC_LIBRARY_DIR)
+  exvr_copy_runtime_dir(exvr_maxine "${EXVR_NVAR_DLL_DIR}")
+  exvr_copy_runtime_dir(exvr_maxine "${EXVR_BODY_DETECTION_DLL_DIR}")
+  exvr_copy_runtime_dir(exvr_maxine "${EXVR_BODY_DLL_DIR}")
+  exvr_copy_runtime_dir(exvr_maxine "${EXVR_OPENCV_DLL_DIR}")
+endif()
