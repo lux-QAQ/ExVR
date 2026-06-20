@@ -1,8 +1,14 @@
+#include <algorithm>
+#include <array>
 #include <cstdint>
+#include <cstring>
 #include <memory>
+#include <optional>
 #include <stdexcept>
 #include <string>
+#include <vector>
 
+#include "exvr_maxine/expression_renderer.h"
 #include "exvr_maxine/maxine_bridge.h"
 #include "exvr_maxine/maxine_body.h"
 #include "exvr_maxine/maxine_face.h"
@@ -27,6 +33,7 @@ namespace py = pybind11;
 using exvr::maxine::BBox;
 using exvr::maxine::BodyConfig;
 using exvr::maxine::BodyResult;
+using exvr::maxine::ExpressionRenderer;
 using exvr::maxine::FaceConfig;
 using exvr::maxine::FaceResult;
 using exvr::maxine::MaxineBridge;
@@ -259,4 +266,43 @@ PYBIND11_MODULE(exvr_maxine, m) {
       .def_property_readonly("body_enabled", &MaxineBridge::body_enabled)
       .def_property_readonly("width", &MaxineBridge::width)
       .def_property_readonly("height", &MaxineBridge::height);
+
+  py::class_<ExpressionRenderer>(m, "ExpressionRenderer")
+      .def(py::init<std::string, int, int>(), py::arg("model_path"), py::arg("width") = 480, py::arg("height") = 480)
+      .def("render_rgba",
+           [](ExpressionRenderer& self, const std::vector<float>& expressions,
+              const std::vector<float>& rotation_xyzw, py::object translation_xyz) {
+             std::array<float, 4> rotation{0.0f, 0.0f, 0.0f, 1.0f};
+             if (!rotation_xyzw.empty()) {
+               if (rotation_xyzw.size() != rotation.size()) {
+                 throw std::invalid_argument("rotation_xyzw must contain exactly 4 floats");
+               }
+               std::copy(rotation_xyzw.begin(), rotation_xyzw.end(), rotation.begin());
+             }
+
+             std::optional<std::array<float, 3>> translation;
+             if (!translation_xyz.is_none()) {
+               std::vector<float> values = translation_xyz.cast<std::vector<float>>();
+               if (values.size() != 3) {
+                 throw std::invalid_argument("translation_xyz must contain exactly 3 floats");
+               }
+               translation = std::array<float, 3>{values[0], values[1], values[2]};
+             }
+
+             std::vector<std::uint8_t> rgba;
+             {
+               py::gil_scoped_release release;
+               rgba = self.render_rgba(expressions, rotation, translation);
+             }
+
+             py::array_t<std::uint8_t> image({self.height(), self.width(), 4});
+             std::memcpy(image.mutable_data(), rgba.data(), rgba.size());
+             return image;
+           },
+           py::arg("expressions"), py::arg("rotation_xyzw") = std::vector<float>{0.0f, 0.0f, 0.0f, 1.0f},
+           py::arg("translation_xyz") = py::none())
+      .def("close", &ExpressionRenderer::close)
+      .def_property_readonly("closed", &ExpressionRenderer::closed)
+      .def_property_readonly("width", &ExpressionRenderer::width)
+      .def_property_readonly("height", &ExpressionRenderer::height);
 }

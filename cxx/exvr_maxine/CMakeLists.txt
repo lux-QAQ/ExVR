@@ -50,6 +50,7 @@ if(EXISTS "${ARSDK_SAMPLES_ROOT}/external/CMakeLists.txt")
   add_subdirectory("${ARSDK_SAMPLES_ROOT}/external" "${CMAKE_BINARY_DIR}/arsdk_samples_external")
 endif()
 
+find_package(OpenGL REQUIRED)
 find_package(ARSDK REQUIRED)
 
 if(TARGET OpenCV)
@@ -88,23 +89,40 @@ FetchContent_Declare(
 )
 FetchContent_MakeAvailable(pybind11)
 
+set(EXVR_EXPRESSION_APP_DIR "${ARSDK_SAMPLES_ROOT}/apps/ExpressionApp")
+set(EXVR_EXPRESSION_RENDERER_SRCS
+  "${EXVR_EXPRESSION_APP_DIR}/meshRenderer.cpp"
+  "${EXVR_EXPRESSION_APP_DIR}/directoryIterator.cpp"
+  "${EXVR_EXPRESSION_APP_DIR}/backendopengl/glMaterial.cpp"
+  "${EXVR_EXPRESSION_APP_DIR}/backendopengl/glMesh.cpp"
+  "${EXVR_EXPRESSION_APP_DIR}/backendopengl/glShaders.cpp"
+  "${EXVR_EXPRESSION_APP_DIR}/backendopengl/openGLMeshRenderer.cpp"
+  "${EXVR_EXPRESSION_APP_DIR}/backendopengl/faceIO.cpp"
+)
+
 pybind11_add_module(exvr_maxine
   src/pybind_module.cpp
+  src/expression_renderer.cpp
   src/maxine_bridge.cpp
   src/maxine_body.cpp
   src/maxine_face.cpp
   src/runtime_globals.cpp
+  ${EXVR_EXPRESSION_RENDERER_SRCS}
 )
 
 target_include_directories(exvr_maxine PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/include
   ${ARSDK_SAMPLES_ROOT}/utils
+  ${EXVR_EXPRESSION_APP_DIR}
+  ${EXVR_EXPRESSION_APP_DIR}/backendopengl
+  ${ARSDK_SAMPLES_ROOT}/external/nlohmann/json/single_include
   ${OpenCV_INCLUDE_DIRS}
 )
 
 target_link_libraries(exvr_maxine PRIVATE
   ${EXVR_OPENCV_TARGET}
   ${CMAKE_DL_LIBS}
+  GLM
   nvARPose
   NVCVImage
   nvARBodyDetection
@@ -115,6 +133,27 @@ target_link_libraries(exvr_maxine PRIVATE
 )
 
 target_compile_definitions(exvr_maxine PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+
+if(WIN32)
+  target_link_directories(exvr_maxine PRIVATE
+    "${ARSDK_SAMPLES_ROOT}/external/GLAD/lib"
+    "${ARSDK_SAMPLES_ROOT}/external/GLFW/lib"
+  )
+  target_include_directories(exvr_maxine PRIVATE
+    "${ARSDK_SAMPLES_ROOT}/external/GLAD/include"
+    "${ARSDK_SAMPLES_ROOT}/external/GLFW/include"
+  )
+  target_link_libraries(exvr_maxine PRIVATE
+    GLAD
+    ${OPENGL_gl_LIBRARY}
+    glfw3
+  )
+else()
+  target_link_libraries(exvr_maxine PRIVATE
+    OpenGL
+    glfw
+  )
+endif()
 
 if(MSVC)
   target_compile_options(exvr_maxine PRIVATE /W4 /permissive-)
