@@ -55,6 +55,7 @@
         },
         "Head": {
             "enable": true,
+            "backend": "maxine",
             "x_scalar": 1.0,
             "y_scalar": 1.0,
             "z_scalar": 1.0,
@@ -64,6 +65,7 @@
         },
         "Face": {
             "enable": true,
+            "backend": "maxine",
             "block": true,
             "face_block_threshold": 0.1,
             "position_block_threshold": 0.0,
@@ -71,6 +73,7 @@
         },
         "Tongue": {
             "enable": true,
+            "backend": "mediapipe",
             "tongue_confidence": 0.9,
             "tongue_threshold": 6,
             "tongue_x_scalar": 2.0,
@@ -79,6 +82,7 @@
         },
         "Pose": {
             "enable": false,
+            "backend": "maxine",
             "shift_l_y": 0.25,
             "shift_r_y": 0.25
         },
@@ -176,6 +180,42 @@
         }
     },
     "Model": {
+        "Maxine": {
+            "enable": true,
+            "module_dir": "cxx/exvr_maxine/build/Release",
+            "arsdk_root": "",
+            "sdk_library_dir": "",
+            "model_dir": "",
+            "camera_width": 640,
+            "camera_height": 480,
+            "temporal": true,
+            "use_cuda_graph": true,
+            "face_temporal_filter": 55,
+            "face_pose_mode": 1,
+            "enable_cheek_puff": true,
+            "body_mode": 0,
+            "body_fullbody_only": false,
+            "body_postprocess_joint_angle": true,
+            "focal_length": 0.0,
+            "Head": {
+                "position_scale": [
+                    1.0,
+                    1.0,
+                    1.0
+                ],
+                "position_offset": [
+                    0.0,
+                    0.0,
+                    0.0
+                ],
+                "rotation_offset": [
+                    0.0,
+                    0.0,
+                    0.0
+                ],
+                "coordinate_mode": "maxine_to_exvr_v1"
+            }
+        },
         "Face": {
             "min_face_detection_confidence": 0.5,
             "min_face_presence_confidence": 0.5,

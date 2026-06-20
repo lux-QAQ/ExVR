@@ -155,11 +155,33 @@ def write_face_output(
                 g.data["HeadImagePosition"][1]["v"] = head_image_position[1]
                 g.data["HeadImagePosition"][2]["v"] = head_image_position[2]
 
-def face_pred_handling(detection_result, output_image, timestamp_ms, tongue_model):
+def _write_tongue_output(tongue_out, tongue_x, tongue_y):
+    if tongue_out is None or tongue_x is None or tongue_y is None:
+        return
+    with g.data_lock:
+        if g.config["Smoothing"]["enable"]:
+            g.latest_data[52] = tongue_out
+            g.latest_data[62] = tongue_x
+            g.latest_data[63] = tongue_y
+        else:
+            g.data["BlendShapes"][52]["v"] = tongue_out
+            g.data["BlendShapes"][62]["v"] = tongue_x
+            g.data["BlendShapes"][63]["v"] = tongue_y
+        g.face_version += 1
+
+
+def face_pred_handling(detection_result, output_image, timestamp_ms, tongue_model, output_mode="full"):
     # For each face detected
     for idx in range(len(detection_result.face_landmarks)):
         with g.data_lock:
             g.face_landmarks = detection_result.face_landmarks
+
+        if output_mode == "tongue_only":
+            if g.config["Tracking"]["Tongue"]["enable"] and tongue_model is not None:
+                mouth_image = mouth_roi_on_image(output_image.numpy_view(), detection_result.face_landmarks[0])
+                tongue_out, tongue_x, tongue_y = detect_tongue(mouth_image, tongue_model, g.data)
+                _write_tongue_output(tongue_out, tongue_x, tongue_y)
+            continue
 
         # Block handling
         coverage_ratio = is_hand_in_face()
@@ -240,7 +262,7 @@ def face_pred_handling(detection_result, output_image, timestamp_ms, tongue_mode
 
 
 
-def initialize_face(tongue_model):
+def initialize_face(tongue_model, output_mode="full"):
     BaseOptions = mp.tasks.BaseOptions
     FaceLandmarker = mp.tasks.vision.FaceLandmarker
     FaceLandmarkerOptions = mp.tasks.vision.FaceLandmarkerOptions
@@ -258,6 +280,6 @@ def initialize_face(tongue_model):
         # running_mode=VisionRunningMode.IMAGE,
         running_mode=VisionRunningMode.LIVE_STREAM,
         result_callback=lambda detection_result, output_image, timestamp_ms: face_pred_handling(
-            detection_result, output_image, timestamp_ms, tongue_model),
+            detection_result, output_image, timestamp_ms, tongue_model, output_mode=output_mode),
     )
     return FaceLandmarker.create_from_options(options)
