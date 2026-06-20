@@ -3,7 +3,9 @@
 #include <stdexcept>
 #include <string>
 
+#include "exvr_maxine/maxine_bridge.h"
 #include "exvr_maxine/maxine_body.h"
+#include "exvr_maxine/maxine_face.h"
 #include "exvr_maxine/maxine_types.h"
 #include "opencv2/core.hpp"
 #include "opencv2/imgproc.hpp"
@@ -25,7 +27,13 @@ namespace py = pybind11;
 using exvr::maxine::BBox;
 using exvr::maxine::BodyConfig;
 using exvr::maxine::BodyResult;
+using exvr::maxine::FaceConfig;
+using exvr::maxine::FaceResult;
+using exvr::maxine::MaxineBridge;
+using exvr::maxine::MaxineBridgeConfig;
 using exvr::maxine::MaxineBody;
+using exvr::maxine::MaxineFace;
+using exvr::maxine::MaxineFrameResult;
 using exvr::maxine::Quat;
 using exvr::maxine::Vec2;
 using exvr::maxine::Vec3;
@@ -101,6 +109,18 @@ PYBIND11_MODULE(exvr_maxine, m) {
       .def_readwrite("height", &BBox::height)
       .def_readwrite("confidence", &BBox::confidence);
 
+  py::class_<FaceConfig>(m, "FaceConfig")
+      .def(py::init<>())
+      .def_readwrite("model_dir", &FaceConfig::model_dir)
+      .def_readwrite("width", &FaceConfig::width)
+      .def_readwrite("height", &FaceConfig::height)
+      .def_readwrite("temporal_filter", &FaceConfig::temporal_filter)
+      .def_readwrite("pose_mode", &FaceConfig::pose_mode)
+      .def_readwrite("enable_cheek_puff", &FaceConfig::enable_cheek_puff)
+      .def_readwrite("focal_length", &FaceConfig::focal_length)
+      .def_readwrite("principal_x", &FaceConfig::principal_x)
+      .def_readwrite("principal_y", &FaceConfig::principal_y);
+
   py::class_<BodyConfig>(m, "BodyConfig")
       .def(py::init<>())
       .def_readwrite("model_dir", &BodyConfig::model_dir)
@@ -118,6 +138,30 @@ PYBIND11_MODULE(exvr_maxine, m) {
       .def_readwrite("probation_age", &BodyConfig::probation_age)
       .def_readwrite("max_targets_tracked", &BodyConfig::max_targets_tracked);
 
+  py::class_<MaxineBridgeConfig>(m, "MaxineBridgeConfig")
+      .def(py::init<>())
+      .def_readwrite("model_dir", &MaxineBridgeConfig::model_dir)
+      .def_readwrite("width", &MaxineBridgeConfig::width)
+      .def_readwrite("height", &MaxineBridgeConfig::height)
+      .def_readwrite("enable_face", &MaxineBridgeConfig::enable_face)
+      .def_readwrite("enable_body", &MaxineBridgeConfig::enable_body)
+      .def_readwrite("face", &MaxineBridgeConfig::face)
+      .def_readwrite("body", &MaxineBridgeConfig::body);
+
+  py::class_<FaceResult>(m, "FaceResult")
+      .def(py::init<>())
+      .def_readonly("detected", &FaceResult::detected)
+      .def_readonly("frame_id", &FaceResult::frame_id)
+      .def_readonly("expression_count", &FaceResult::expression_count)
+      .def_readonly("landmark_count", &FaceResult::landmark_count)
+      .def_readonly("head_rotation", &FaceResult::head_rotation)
+      .def_readonly("head_translation", &FaceResult::head_translation)
+      .def_readonly("expressions", &FaceResult::expressions)
+      .def_readonly("landmarks2d", &FaceResult::landmarks2d)
+      .def_readonly("landmarks3d", &FaceResult::landmarks3d)
+      .def_readonly("landmark_confidence", &FaceResult::landmark_confidence)
+      .def_readonly("boxes", &FaceResult::boxes);
+
   py::class_<BodyResult>(m, "BodyResult")
       .def(py::init<>())
       .def_readonly("detected", &BodyResult::detected)
@@ -129,6 +173,39 @@ PYBIND11_MODULE(exvr_maxine, m) {
       .def_readonly("joint_angles", &BodyResult::joint_angles)
       .def_readonly("confidence", &BodyResult::confidence)
       .def_readonly("boxes", &BodyResult::boxes);
+
+  py::class_<MaxineFrameResult>(m, "MaxineFrameResult")
+      .def(py::init<>())
+      .def_readonly("frame_id", &MaxineFrameResult::frame_id)
+      .def_readonly("face", &MaxineFrameResult::face)
+      .def_readonly("body", &MaxineFrameResult::body);
+
+  py::class_<MaxineFace>(m, "FaceTracker")
+      .def(py::init<FaceConfig>(), py::arg("config"))
+      .def("process_bgr",
+           [](MaxineFace& self, py::array_t<std::uint8_t, py::array::c_style | py::array::forcecast> frame) {
+             cv::Mat mat = as_cv_mat(frame);
+             py::gil_scoped_release release;
+             return self.process_bgr(mat);
+           },
+           py::arg("frame"))
+      .def("process_rgb",
+           [](MaxineFace& self, py::array_t<std::uint8_t, py::array::c_style | py::array::forcecast> frame) {
+             cv::Mat rgb = as_cv_mat(frame);
+             cv::Mat bgr;
+             {
+               py::gil_scoped_release release;
+               cv::cvtColor(rgb, bgr, cv::COLOR_RGB2BGR);
+               return self.process_bgr(bgr);
+             }
+           },
+           py::arg("frame"))
+      .def("close", &MaxineFace::close)
+      .def_property_readonly("closed", &MaxineFace::closed)
+      .def_property_readonly("width", &MaxineFace::width)
+      .def_property_readonly("height", &MaxineFace::height)
+      .def_property_readonly("expression_count", &MaxineFace::expression_count)
+      .def_property_readonly("landmark_count", &MaxineFace::landmark_count);
 
   py::class_<MaxineBody>(m, "BodyTracker")
       .def(py::init<BodyConfig>(), py::arg("config"))
@@ -143,9 +220,11 @@ PYBIND11_MODULE(exvr_maxine, m) {
            [](MaxineBody& self, py::array_t<std::uint8_t, py::array::c_style | py::array::forcecast> frame) {
              cv::Mat rgb = as_cv_mat(frame);
              cv::Mat bgr;
-             cv::cvtColor(rgb, bgr, cv::COLOR_RGB2BGR);
-             py::gil_scoped_release release;
-             return self.process_bgr(bgr);
+             {
+               py::gil_scoped_release release;
+               cv::cvtColor(rgb, bgr, cv::COLOR_RGB2BGR);
+               return self.process_bgr(bgr);
+             }
            },
            py::arg("frame"))
       .def("close", &MaxineBody::close)
@@ -153,4 +232,31 @@ PYBIND11_MODULE(exvr_maxine, m) {
       .def_property_readonly("width", &MaxineBody::width)
       .def_property_readonly("height", &MaxineBody::height)
       .def_property_readonly("num_keypoints", &MaxineBody::num_keypoints);
+
+  py::class_<MaxineBridge>(m, "MaxineBridge")
+      .def(py::init<MaxineBridgeConfig>(), py::arg("config"))
+      .def("process_bgr",
+           [](MaxineBridge& self, py::array_t<std::uint8_t, py::array::c_style | py::array::forcecast> frame) {
+             cv::Mat mat = as_cv_mat(frame);
+             py::gil_scoped_release release;
+             return self.process_bgr(mat);
+           },
+           py::arg("frame"))
+      .def("process_rgb",
+           [](MaxineBridge& self, py::array_t<std::uint8_t, py::array::c_style | py::array::forcecast> frame) {
+             cv::Mat rgb = as_cv_mat(frame);
+             cv::Mat bgr;
+             {
+               py::gil_scoped_release release;
+               cv::cvtColor(rgb, bgr, cv::COLOR_RGB2BGR);
+               return self.process_bgr(bgr);
+             }
+           },
+           py::arg("frame"))
+      .def("close", &MaxineBridge::close)
+      .def_property_readonly("closed", &MaxineBridge::closed)
+      .def_property_readonly("face_enabled", &MaxineBridge::face_enabled)
+      .def_property_readonly("body_enabled", &MaxineBridge::body_enabled)
+      .def_property_readonly("width", &MaxineBridge::width)
+      .def_property_readonly("height", &MaxineBridge::height);
 }

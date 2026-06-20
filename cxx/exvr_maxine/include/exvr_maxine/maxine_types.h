@@ -32,6 +32,18 @@ struct BBox {
   float confidence{};
 };
 
+struct FaceConfig {
+  std::string model_dir;
+  int width{640};
+  int height{480};
+  unsigned int temporal_filter{55};
+  unsigned int pose_mode{1};
+  bool enable_cheek_puff{true};
+  float focal_length{0.0f};
+  float principal_x{0.0f};
+  float principal_y{0.0f};
+};
+
 struct BodyConfig {
   std::string model_dir;
   int width{640};
@@ -49,6 +61,20 @@ struct BodyConfig {
   unsigned int max_targets_tracked{30};
 };
 
+struct FaceResult {
+  bool detected{false};
+  std::uint64_t frame_id{0};
+  int expression_count{0};
+  int landmark_count{0};
+  Quat head_rotation;
+  Vec3 head_translation;
+  std::vector<float> expressions;
+  std::vector<Vec2> landmarks2d;
+  std::vector<Vec3> landmarks3d;
+  std::vector<float> landmark_confidence;
+  std::vector<BBox> boxes;
+};
+
 struct BodyResult {
   bool detected{false};
   std::uint64_t frame_id{0};
@@ -61,5 +87,20 @@ struct BodyResult {
   std::vector<BBox> boxes;
 };
 
-}  // namespace exvr::maxine
+struct MaxineBridgeConfig {
+  std::string model_dir;
+  int width{640};
+  int height{480};
+  bool enable_face{true};
+  bool enable_body{true};
+  FaceConfig face;
+  BodyConfig body;
+};
 
+struct MaxineFrameResult {
+  std::uint64_t frame_id{0};
+  FaceResult face;
+  BodyResult body;
+};
+
+}  // namespace exvr::maxine

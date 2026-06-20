@@ -70,6 +70,15 @@ endif()
 if(NOT TARGET nvARBodyDetection)
   message(FATAL_ERROR "AR SDK feature nvARBodyDetection was not found. Install the Body Detection feature first.")
 endif()
+if(NOT TARGET nvARFaceExpressions)
+  message(FATAL_ERROR "AR SDK feature nvARFaceExpressions was not found. Install the Face Expressions feature first.")
+endif()
+if(NOT TARGET nvARLandmarkDetection)
+  message(FATAL_ERROR "AR SDK feature nvARLandmarkDetection was not found. Install the Landmark Detection feature first.")
+endif()
+if(NOT TARGET nvARFaceBoxDetection)
+  message(FATAL_ERROR "AR SDK feature nvARFaceBoxDetection was not found. Install the Face Box Detection feature first.")
+endif()
 
 FetchContent_Declare(
   pybind11
@@ -81,7 +90,9 @@ FetchContent_MakeAvailable(pybind11)
 
 pybind11_add_module(exvr_maxine
   src/pybind_module.cpp
+  src/maxine_bridge.cpp
   src/maxine_body.cpp
+  src/maxine_face.cpp
   src/runtime_globals.cpp
 )
 
@@ -98,6 +109,9 @@ target_link_libraries(exvr_maxine PRIVATE
   NVCVImage
   nvARBodyDetection
   nvARBodyPoseEstimation
+  nvARFaceBoxDetection
+  nvARLandmarkDetection
+  nvARFaceExpressions
 )
 
 target_compile_definitions(exvr_maxine PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
@@ -122,9 +136,15 @@ if(WIN32)
   get_target_property(EXVR_NVAR_DLL_DIR nvARPose DYNAMIC_LIBRARY_DIR)
   get_target_property(EXVR_BODY_DETECTION_DLL_DIR nvARBodyDetection INTERFACE_DYNAMIC_LIBRARY_DIRECTORY)
   get_target_property(EXVR_BODY_DLL_DIR nvARBodyPoseEstimation INTERFACE_DYNAMIC_LIBRARY_DIRECTORY)
+  get_target_property(EXVR_FACE_BOX_DLL_DIR nvARFaceBoxDetection INTERFACE_DYNAMIC_LIBRARY_DIRECTORY)
+  get_target_property(EXVR_LANDMARK_DLL_DIR nvARLandmarkDetection INTERFACE_DYNAMIC_LIBRARY_DIRECTORY)
+  get_target_property(EXVR_FACE_DLL_DIR nvARFaceExpressions INTERFACE_DYNAMIC_LIBRARY_DIRECTORY)
   get_target_property(EXVR_OPENCV_DLL_DIR ${EXVR_OPENCV_TARGET} DYNAMIC_LIBRARY_DIR)
   exvr_copy_runtime_dir(exvr_maxine "${EXVR_NVAR_DLL_DIR}")
   exvr_copy_runtime_dir(exvr_maxine "${EXVR_BODY_DETECTION_DLL_DIR}")
   exvr_copy_runtime_dir(exvr_maxine "${EXVR_BODY_DLL_DIR}")
+  exvr_copy_runtime_dir(exvr_maxine "${EXVR_FACE_BOX_DLL_DIR}")
+  exvr_copy_runtime_dir(exvr_maxine "${EXVR_LANDMARK_DLL_DIR}")
+  exvr_copy_runtime_dir(exvr_maxine "${EXVR_FACE_DLL_DIR}")
   exvr_copy_runtime_dir(exvr_maxine "${EXVR_OPENCV_DLL_DIR}")
 endif()
