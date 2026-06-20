@@ -14,6 +14,8 @@ latest_data = [0.0] * (64 + 6 + 12 + 10 + 12 + 10 + 3 + 2)
 current_fps = 30
 stop_event = Event()
 data_lock = RLock()
+perf_lock = RLock()
+perf_stats = {}
 face_version = 0
 sent_face_version = 0
 controller=setup_controller()
@@ -40,7 +42,7 @@ pose_detector=None
 start_time=cv2.getTickCount()
 
 def update_configs():
-    global config, data,default_data,latest_data,head_pos,controller,hotkey_config,smoothing_config,gesture_config,maxine_face_result,maxine_body_result,maxine_face_landmarks,maxine_body_image_shape,maxine_body_trackers
+    global config, data,default_data,latest_data,head_pos,controller,hotkey_config,smoothing_config,gesture_config,maxine_face_result,maxine_body_result,maxine_face_landmarks,maxine_body_image_shape,maxine_body_trackers,perf_stats
     config = setup_config()
     data,default_data=setup_data()
     latest_data = [0.0] * (64 + 6 + 12 + 10 + 12 + 10 + 3 + 2)
@@ -49,6 +51,7 @@ def update_configs():
     maxine_face_landmarks = None
     maxine_body_image_shape = None
     maxine_body_trackers = {}
+    perf_stats = {}
     controller=setup_controller()
     hotkey_config=setup_hotkeys()
     smoothing_config=setup_smoothing()

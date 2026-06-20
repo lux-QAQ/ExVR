@@ -38,6 +38,7 @@ from tracker.pose.pose import draw_pose_landmarks
 from ctypes import windll
 from cv2_enumerate_cameras import enumerate_cameras
 from tracker.controller.controller import *
+from utils.perf import perf_timer, snapshot_perf
 import numpy as np
 import warnings
 warnings.filterwarnings("ignore")
@@ -89,7 +90,8 @@ class VideoCaptureThread(QThread):
         g.current_fps =self.video_capture.get(cv2.CAP_PROP_FPS);
         self.video_capture.set(cv2.CAP_PROP_BUFFERSIZE, 1)
         while self.is_running:
-            ret, frame = self.video_capture.read()
+            with perf_timer("camera_read"):
+                ret, frame = self.video_capture.read()
             if ret:
                 rgb_image = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
                 if g.config["Setting"]["camera_width"]<640 or g.config["Setting"]["camera_height"]<480:
@@ -99,7 +101,8 @@ class VideoCaptureThread(QThread):
                 if g.config["Setting"]["flip_y"]:
                     rgb_image = cv2.flip(rgb_image, 0)
 
-                self.tracker.process_frames(rgb_image)
+                with perf_timer("tracking_total"):
+                    self.tracker.process_frames(rgb_image)
                 if self.show_image:
                     if g.config["Tracking"]["Head"]["enable"] or g.config["Tracking"]["Face"]["enable"]:
                         rgb_image = draw_face_landmarks(rgb_image)
@@ -379,6 +382,16 @@ class VideoWindow(QMainWindow):
         self.pose_backend_selection.addItems(["maxine", "onnx"])
         self.pose_backend_selection.currentTextChanged.connect(lambda value: self.set_backend("Pose", value))
         backend_layout.addWidget(self.pose_backend_selection)
+        backend_layout.addWidget(QLabel("Hand", self))
+        self.hand_backend_selection = QComboBox(self)
+        self.hand_backend_selection.addItems(["rtmpose", "mediapipe"])
+        self.hand_backend_selection.currentTextChanged.connect(lambda value: self.set_backend("Hand", value))
+        backend_layout.addWidget(self.hand_backend_selection)
+        backend_layout.addWidget(QLabel("Tongue", self))
+        self.tongue_backend_selection = QComboBox(self)
+        self.tongue_backend_selection.addItems(["python_maxine_landmarks", "mediapipe"])
+        self.tongue_backend_selection.currentTextChanged.connect(lambda value: self.set_backend("Tongue", value))
+        backend_layout.addWidget(self.tongue_backend_selection)
         self.maxine_temporal_checkbox = QCheckBox("Maxine Temporal", self)
         self.maxine_temporal_checkbox.clicked.connect(
             lambda value: self.set_config_bool(("Model", "Maxine", "temporal"), value)
@@ -529,6 +542,9 @@ class VideoWindow(QMainWindow):
         self.advanced_tracking_button = QPushButton("Tracking Settings", self)
         self.advanced_tracking_button.clicked.connect(self.tracking_settings_dialog)
         config_layout.addWidget(self.advanced_tracking_button)
+        self.perf_button = QPushButton("Perf", self)
+        self.perf_button.clicked.connect(self.show_perf_stats)
+        config_layout.addWidget(self.perf_button)
         self.update_config_button = QPushButton("Update Config", self)
         self.update_config_button.clicked.connect(lambda:(g.update_configs(),self.update_checkboxes(), self.update_sliders()))
         config_layout.addWidget(self.update_config_button)
@@ -666,6 +682,13 @@ class VideoWindow(QMainWindow):
             ("Body Temporal", ("Model", "Maxine", "temporal"), "bool"),
             ("Hand Detection Confidence", ("Model", "Hand", "min_hand_detection_confidence"), "float"),
             ("Hand Tracking Confidence", ("Model", "Hand", "min_tracking_confidence"), "float"),
+            ("RTMPose-Hand Enable", ("Model", "RTMPoseHand", "enable"), "bool"),
+            ("RTMPose-Hand Backend", ("Model", "RTMPoseHand", "backend"), "str"),
+            ("RTMPose-Hand Model Path", ("Model", "RTMPoseHand", "model_path"), "str"),
+            ("RTMPose-Hand Input Size", ("Model", "RTMPoseHand", "input_size"), "int"),
+            ("RTMPose ROI Min Confidence", ("Model", "RTMPoseHand", "roi_min_confidence"), "float"),
+            ("RTMPose ROI Scale", ("Model", "RTMPoseHand", "roi_scale"), "float"),
+            ("Performance Counters", ("Performance", "enable"), "bool"),
             ("Pinch On Threshold", ("Tracking", "Hand", "pinch_on_threshold"), "float"),
             ("Pinch Off Threshold", ("Tracking", "Hand", "pinch_off_threshold"), "float"),
             ("Pinch Smoothing Alpha", ("Tracking", "Hand", "pinch_smoothing_alpha"), "float"),
@@ -700,6 +723,18 @@ class VideoWindow(QMainWindow):
         save_button.clicked.connect(apply_settings)
         layout.addWidget(save_button)
         dialog.exec_()
+
+    def show_perf_stats(self):
+        stats = snapshot_perf()
+        if not stats:
+            self.display_message("Performance", "No performance samples yet.")
+            return
+        lines = []
+        for name, values in sorted(stats.items()):
+            lines.append(
+                f"{name}: avg {values['avg_ms']:.2f} ms, last {values['last_ms']:.2f} ms, max {values['max_ms']:.2f} ms, n={values['count']}"
+            )
+        self.display_message("Performance", "\n".join(lines))
 
     def get_config_value(self, path):
         target = g.config
@@ -789,6 +824,8 @@ class VideoWindow(QMainWindow):
         self.select_combo_text(self.face_backend_selection, g.config["Tracking"]["Face"].get("backend", "maxine"))
         self.select_combo_text(self.head_backend_selection, g.config["Tracking"]["Head"].get("backend", "maxine"))
         self.select_combo_text(self.pose_backend_selection, g.config["Tracking"]["Pose"].get("backend", "maxine"))
+        self.select_combo_text(self.hand_backend_selection, g.config["Tracking"]["Hand"].get("backend", "rtmpose"))
+        self.select_combo_text(self.tongue_backend_selection, g.config["Tracking"]["Tongue"].get("backend", "python_maxine_landmarks"))
         self.select_combo_data(
             self.maxine_resolution_selection,
             (

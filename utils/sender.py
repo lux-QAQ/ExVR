@@ -8,6 +8,7 @@ from scipy.spatial.transform import Rotation as R
 import numpy as np
 from utils.actions import set_head_yaw, set_head_pitch
 from utils.hand_sender import TrackerTransform
+from utils.perf import perf_timer
 
 def copy_value_list(values):
     return [value.copy() for value in values]
@@ -272,7 +273,8 @@ def face_send_thread(target_ip):
                     face_version = g.face_version
                 packed_data = pack_data(data_snapshot, default_snapshot)
                 try:
-                    sock.sendto(packed_data, (target_ip, 11111))
+                    with perf_timer("face_sender"):
+                        sock.sendto(packed_data, (target_ip, 11111))
                     g.sent_face_version = face_version
                 except OSError:
                     pass
@@ -304,7 +306,8 @@ def hmd_send_thread(target_ip):
                 packed_hmd_data = pack_hmd_data(data_snapshot, default_snapshot)
             if packed_hmd_data is not None:
                 try:
-                    sock.sendto(packed_hmd_data, (target_ip, 4242))
+                    with perf_timer("hmd_sender"):
+                        sock.sendto(packed_hmd_data, (target_ip, 4242))
                 except OSError:
                     pass
             g.stop_event.wait(frame_duration)
@@ -327,7 +330,8 @@ def hand_send_thread():
                 apply_hand_controller_state(hand_state)
                 apply_body_controller_state(body_state)
             try:
-                g.controller.update()
+                with perf_timer("vmt_sender"):
+                    g.controller.update()
             except OSError:
                 pass
         g.stop_event.wait(frame_duration)

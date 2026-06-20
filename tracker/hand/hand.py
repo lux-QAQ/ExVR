@@ -11,6 +11,7 @@ import queue
 import threading
 from sklearn.linear_model import LinearRegression
 from sklearn.preprocessing import PolynomialFeatures
+from utils.perf import perf_timer
 # from collections import deque
 
 def draw_hand_landmarks(rgb_image):
@@ -228,26 +229,29 @@ hand_detection_counts = {"Left":0,"Right":0}
 finger_action_threshold = {"Left":0,"Right":0}
 prev_distance_scalar = None
 
+def maxine_wrist_active(hand_name):
+    wrist_key = f"{hand_name}Wrist"
+    with g.data_lock:
+        wrist_state = getattr(g, "maxine_body_trackers", {}).get(wrist_key)
+        return (
+            g.config["Tracking"]["Hand"].get("use_maxine_wrist_position", True)
+            and wrist_state is not None
+            and getattr(wrist_state, "enabled", False)
+        )
+
 def write_hand_output(hand_name, wrist_rot, hand_position, fingers, rotation_changed, position_changed):
     is_left = hand_name == "Left"
     rot_indices = (73, 74, 75) if is_left else (79, 80, 81)
     pos_indices = (70, 71, 72) if is_left else (76, 77, 78)
     finger_indices = (82, 83, 84, 85, 86) if is_left else (87, 88, 89, 90, 91)
     data_prefix = "LeftHand" if is_left else "RightHand"
-    wrist_key = f"{hand_name}Wrist"
-
     with g.data_lock:
-        wrist_state = getattr(g, "maxine_body_trackers", {}).get(wrist_key)
-        maxine_wrist_active = (
-            g.config["Tracking"]["Hand"].get("use_maxine_wrist_position", True)
-            and wrist_state is not None
-            and getattr(wrist_state, "enabled", False)
-        )
+        wrist_state_active = maxine_wrist_active(hand_name)
         if g.config["Smoothing"]["enable"]:
             if rotation_changed:
                 for offset, value in zip(rot_indices, wrist_rot):
                     g.latest_data[offset] = value
-            if position_changed and not maxine_wrist_active:
+            if position_changed and not wrist_state_active:
                 if not g.config["Tracking"]["Pose"]["enable"]:
                     g.latest_data[pos_indices[0]] = hand_position[0]
                     g.latest_data[pos_indices[1]] = hand_position[1]
@@ -258,7 +262,7 @@ def write_hand_output(hand_name, wrist_rot, hand_position, fingers, rotation_cha
             if rotation_changed:
                 for idx, value in enumerate(wrist_rot):
                     g.data[f"{data_prefix}Rotation"][idx]["v"] = value
-            if position_changed and not maxine_wrist_active:
+            if position_changed and not wrist_state_active:
                 if not g.config["Tracking"]["Pose"]["enable"]:
                     g.data[f"{data_prefix}Position"][0]["v"] = hand_position[0]
                     g.data[f"{data_prefix}Position"][1]["v"] = hand_position[1]
@@ -277,24 +281,27 @@ def reset_hand_output(hand_name):
     pos_indices = (70, 71, 72) if is_left else (76, 77, 78)
     finger_indices = (82, 83, 84, 85, 86) if is_left else (87, 88, 89, 90, 91)
     data_prefix = "LeftHand" if is_left else "RightHand"
+    wrist_state_active = maxine_wrist_active(hand_name)
 
     with g.data_lock:
         if g.config["Smoothing"]["enable"]:
             for offset, default in zip(rot_indices, g.default_data[f"{data_prefix}Rotation"]):
                 g.latest_data[offset] = default["v"]
-            for offset, default in zip(pos_indices, g.default_data[f"{data_prefix}Position"]):
-                g.latest_data[offset] = default["v"]
+            if not wrist_state_active:
+                for offset, default in zip(pos_indices, g.default_data[f"{data_prefix}Position"]):
+                    g.latest_data[offset] = default["v"]
             for offset, default in zip(finger_indices, g.default_data[f"{data_prefix}Finger"]):
                 g.latest_data[offset] = default["v"]
         else:
-            g.data[f"{data_prefix}Position"] = deepcopy(g.default_data[f"{data_prefix}Position"])
+            if not wrist_state_active:
+                g.data[f"{data_prefix}Position"] = deepcopy(g.default_data[f"{data_prefix}Position"])
             g.data[f"{data_prefix}Rotation"] = deepcopy(g.default_data[f"{data_prefix}Rotation"])
             g.data[f"{data_prefix}Finger"] = deepcopy(g.default_data[f"{data_prefix}Finger"])
 
         if is_left:
-            g.controller.left_hand.enable = False
+            g.controller.left_hand.enable = wrist_state_active
         else:
-            g.controller.right_hand.enable = False
+            g.controller.right_hand.enable = wrist_state_active
 
 def hand_pred_handling(detection_result):
     global hand_detection_counts, finger_action_threshold,prev_distance_scalar
@@ -595,7 +602,8 @@ class HandDetector:
                 hands = self.hands
                 if self._closed or hands is None:
                     continue
-                result = hands.process(frame_rgb)
+                with perf_timer("mediapipe_hand"):
+                    result = hands.process(frame_rgb)
             hand_pred_handling(result)
 
 def initialize_hand():

@@ -1,13 +1,15 @@
 import threading
 import cv2
 import mediapipe as mp
-from tracker.face.tongue import initialize_tongue_model
+from tracker.face.tongue import apply_tongue_from_maxine, initialize_tongue_model
 from tracker.face.face import initialize_face
 from tracker.hand.hand import initialize_hand,hand_pred_handling,initialize_hand_depth
+from tracker.hand.rtmpose_hand import initialize_rtmpose_hand
 from tracker.pose.pose import initialize_pose, pose_pred_handling
 from tracker.maxine.maxine_adapter import apply_maxine_result, initialize_maxine_bridge
 from utils.sender import data_send_thread
 from utils.smoothing import apply_smoothing
+from utils.perf import perf_timer
 import utils.globals as g
 
 class Tracker:
@@ -17,6 +19,7 @@ class Tracker:
         self.face_tongue_enabled = None
         self.face_output_mode = None
         self.maxine_input_size = None
+        self.hand_backend = None
 
         # Start data send thread
         self.data_thread = threading.Thread(
@@ -145,10 +148,33 @@ class Tracker:
 
     def _ensure_hand(self):
         if not g.config["Tracking"]["Hand"]["enable"]:
+            self._close_detector(g.hand_detector)
+            g.hand_detector = None
+            self.hand_backend = None
             return
+        backend = g.config["Tracking"]["Hand"].get("backend", "mediapipe")
+        if g.hand_detector is not None and self.hand_backend != backend:
+            self._close_detector(g.hand_detector)
+            g.hand_detector = None
+            self.hand_backend = None
         if g.hand_detector is None:
-            print("Initializing MediaPipe Hand")
-            g.hand_detector = initialize_hand()
+            if backend == "rtmpose":
+                try:
+                    if not g.config.get("Model", {}).get("RTMPoseHand", {}).get("enable", True):
+                        raise FileNotFoundError("Model.RTMPoseHand.enable is false")
+                    print("Initializing RTMPose Hand")
+                    g.hand_detector = initialize_rtmpose_hand()
+                    self.hand_backend = "rtmpose"
+                except (FileNotFoundError, RuntimeError, OSError) as exc:
+                    if not g.config["Tracking"]["Hand"].get("fallback_to_mediapipe", True):
+                        raise
+                    print(f"RTMPose Hand unavailable, falling back to MediaPipe Hand: {exc}")
+                    g.config["Tracking"]["Hand"]["backend"] = "mediapipe"
+                    backend = "mediapipe"
+            if backend == "mediapipe" and g.hand_detector is None:
+                print("Initializing MediaPipe Hand")
+                g.hand_detector = initialize_hand()
+                self.hand_backend = "mediapipe"
         if g.hand_feature_model is None or g.hand_regression_model is None:
             g.hand_feature_model, g.hand_regression_model = initialize_hand_depth()
 
@@ -182,8 +208,16 @@ class Tracker:
         self._ensure_maxine(maxine_size)
         if g.maxine_bridge is not None:
             maxine_image = frame_for(maxine_size)
-            result = g.maxine_bridge.process_rgb(maxine_image)
+            with perf_timer("maxine"):
+                result = g.maxine_bridge.process_rgb(maxine_image)
             apply_maxine_result(result, maxine_image.shape)
+            if (
+                g.config["Tracking"]["Tongue"]["enable"]
+                and g.config["Tracking"]["Tongue"].get("backend", "python_maxine_landmarks") in {"python_maxine_landmarks", "maxine"}
+            ):
+                self._ensure_tongue()
+                with perf_timer("tongue"):
+                    apply_tongue_from_maxine(maxine_image, g.tongue_model)
 
         self._ensure_face()
         if g.face_detector is not None and (
@@ -193,15 +227,18 @@ class Tracker:
         ):
             python_image = frame_for(self._python_tracker_target_size(image_rgb.shape))
             mp_image = mp.Image(image_format=mp.ImageFormat.SRGB, data=python_image)
-            g.face_detector.detect_async(mp_image, timestamp_ms=timestamp_ms)
+            with perf_timer("mediapipe_face_enqueue"):
+                g.face_detector.detect_async(mp_image, timestamp_ms=timestamp_ms)
 
         self._ensure_pose()
         if g.config["Tracking"]["Pose"]["enable"]:
-            g.pose_detector.detect_async(frame_for(self._python_tracker_target_size(image_rgb.shape)))
+            with perf_timer("pose_enqueue"):
+                g.pose_detector.detect_async(frame_for(self._python_tracker_target_size(image_rgb.shape)))
 
         self._ensure_hand()
         if g.config["Tracking"]["Hand"]["enable"]:
-            g.hand_detector.detect_async(frame_for(self._python_tracker_target_size(image_rgb.shape)))
+            with perf_timer("hand_enqueue"):
+                g.hand_detector.detect_async(frame_for(self._python_tracker_target_size(image_rgb.shape)))
 
     def stop(self):
         self.is_running = False
@@ -220,4 +257,5 @@ class Tracker:
         self.maxine_input_size = None
         self.face_tongue_enabled = None
         self.face_output_mode = None
+        self.hand_backend = None
         g.stop_event.clear()

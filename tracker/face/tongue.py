@@ -4,10 +4,15 @@ import torch.nn.functional as F
 import cv2
 import numpy as np
 import math
+import json
+from pathlib import Path
 from scipy.ndimage import uniform_filter
 import utils.globals as g
 
 torch.set_num_threads(1)
+
+MAXINE_LANDMARK_MAPPING_PATH = Path(__file__).resolve().parents[2] / "settings" / "maxine_landmark_mapping.json"
+_maxine_landmark_mapping = None
 
 def get_tongue_device():
     device_config = g.config.get("Model", {}).get("Tongue", {}).get("device", "auto")
@@ -19,12 +24,15 @@ def get_tongue_device():
 
 def draw_tongue_position(rgb_image):
     try:
-        face_landmarks_list = g.face_landmarks
+        face_landmarks_list = g.face_landmarks or getattr(g, "maxine_face_landmarks", None)
         if face_landmarks_list is None:
             return rgb_image
 
         for idx in range(len(face_landmarks_list)):
-            mouth_landmarks = [face_landmarks_list[idx][i] for i in [57, 287, 164, 18]]
+            indices = _mouth_indices_for_landmarks(face_landmarks_list[idx])
+            if not indices:
+                continue
+            mouth_landmarks = [face_landmarks_list[idx][i] for i in indices]
 
             min_x = int(min([lm.x for lm in mouth_landmarks]) * rgb_image.shape[1])
             max_x = int(max([lm.x for lm in mouth_landmarks]) * rgb_image.shape[1])
@@ -122,10 +130,29 @@ def initialize_tongue_model():
     return tongue_model
 
 
-def mouth_roi_on_image(rgb_image, face_landmarks):
-    try:
-        mouth_landmarks = [face_landmarks[i] for i in [57, 287, 164, 18]]
+def _load_maxine_landmark_mapping():
+    global _maxine_landmark_mapping
+    if _maxine_landmark_mapping is None:
+        if MAXINE_LANDMARK_MAPPING_PATH.exists():
+            _maxine_landmark_mapping = json.loads(MAXINE_LANDMARK_MAPPING_PATH.read_text(encoding="utf-8"))
+        else:
+            _maxine_landmark_mapping = {}
+    return _maxine_landmark_mapping
 
+
+def _mouth_indices_for_landmarks(face_landmarks):
+    count = len(face_landmarks)
+    if count >= 468:
+        return [57, 287, 164, 18]
+    mapping = _load_maxine_landmark_mapping()
+    indices = mapping.get("mouth_roi_indices", [76, 82, 2, 16])
+    if all(0 <= int(idx) < count for idx in indices):
+        return [int(idx) for idx in indices]
+    return []
+
+
+def _mouth_roi_from_points(rgb_image, mouth_landmarks):
+    try:
         min_x = min([lm.x for lm in mouth_landmarks])
         max_x = max([lm.x for lm in mouth_landmarks])
         min_y = min([lm.y for lm in mouth_landmarks])
@@ -181,6 +208,59 @@ def mouth_roi_on_image(rgb_image, face_landmarks):
         return mouth_roi
     except:
         return None
+
+
+def mouth_roi_on_image(rgb_image, face_landmarks):
+    indices = _mouth_indices_for_landmarks(face_landmarks)
+    if not indices:
+        return None
+    return _mouth_roi_from_points(rgb_image, [face_landmarks[i] for i in indices])
+
+
+def mouth_roi_from_maxine(rgb_image):
+    with g.data_lock:
+        face_landmarks_list = g.maxine_face_landmarks
+        face_result = g.maxine_face_result
+    if face_landmarks_list:
+        roi = mouth_roi_on_image(rgb_image, face_landmarks_list[0])
+        if roi is not None:
+            return roi
+
+    boxes = list(getattr(face_result, "boxes", [])) if face_result is not None else []
+    if not boxes:
+        return None
+    box = boxes[0]
+    height, width = rgb_image.shape[:2]
+    x0 = max(0, int(float(box.x)))
+    y0 = max(0, int(float(box.y) + float(box.height) * 0.55))
+    x1 = min(width, int(float(box.x) + float(box.width)))
+    y1 = min(height, int(float(box.y) + float(box.height) * 0.86))
+    crop = rgb_image[y0:y1, x0:x1]
+    if crop.size == 0:
+        return None
+    crop = cv2.cvtColor(crop, cv2.COLOR_RGB2GRAY)
+    return cv2.resize(crop, (32, 32), interpolation=cv2.INTER_LINEAR)
+
+
+def write_tongue_output(tongue_out, tongue_x, tongue_y):
+    if tongue_out is None or tongue_x is None or tongue_y is None:
+        return
+    with g.data_lock:
+        if g.config["Smoothing"]["enable"]:
+            g.latest_data[52] = tongue_out
+            g.latest_data[62] = tongue_x
+            g.latest_data[63] = tongue_y
+        else:
+            g.data["BlendShapes"][52]["v"] = tongue_out
+            g.data["BlendShapes"][62]["v"] = tongue_x
+            g.data["BlendShapes"][63]["v"] = tongue_y
+        g.face_version += 1
+
+
+def apply_tongue_from_maxine(rgb_image, tongue_model):
+    mouth_image = mouth_roi_from_maxine(rgb_image)
+    tongue_out, tongue_x, tongue_y = detect_tongue(mouth_image, tongue_model, g.data)
+    write_tongue_output(tongue_out, tongue_x, tongue_y)
 
 
 def max_average_point(heatmap, window_size=5):

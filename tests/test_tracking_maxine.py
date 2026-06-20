@@ -24,6 +24,9 @@ class TrackingMaxineTests(unittest.TestCase):
         self._maxine_bridge = g.maxine_bridge
         self._pose_detector = g.pose_detector
         self._face_detector = g.face_detector
+        self._hand_detector = g.hand_detector
+        self._hand_feature_model = g.hand_feature_model
+        self._hand_regression_model = g.hand_regression_model
         self._tongue_model = g.tongue_model
         self.tracker = tracking.Tracker.__new__(tracking.Tracker)
         self.tracker.face_tongue_enabled = None
@@ -35,6 +38,9 @@ class TrackingMaxineTests(unittest.TestCase):
         g.maxine_bridge = self._maxine_bridge
         g.pose_detector = self._pose_detector
         g.face_detector = self._face_detector
+        g.hand_detector = self._hand_detector
+        g.hand_feature_model = self._hand_feature_model
+        g.hand_regression_model = self._hand_regression_model
         g.tongue_model = self._tongue_model
 
     def test_ensure_maxine_initializes_bridge_for_maxine_face(self) -> None:
@@ -102,6 +108,38 @@ class TrackingMaxineTests(unittest.TestCase):
         self.assertIs(g.face_detector, fake_face)
         init_face.assert_called_once()
         self.assertEqual(init_face.call_args.kwargs["output_mode"], "tongue_only")
+
+    def test_ensure_face_skips_mediapipe_for_maxine_tongue_backend(self) -> None:
+        fake_face = FakeClosable()
+        g.face_detector = fake_face
+        g.config["Tracking"]["Face"]["backend"] = "maxine"
+        g.config["Tracking"]["Head"]["backend"] = "maxine"
+        g.config["Tracking"]["Tongue"]["backend"] = "python_maxine_landmarks"
+        g.config["Tracking"]["Tongue"]["enable"] = True
+
+        self.tracker._ensure_face()
+
+        self.assertTrue(fake_face.closed)
+        self.assertIsNone(g.face_detector)
+
+    def test_ensure_hand_falls_back_to_mediapipe_when_rtmpose_model_missing(self) -> None:
+        g.hand_detector = None
+        g.hand_feature_model = object()
+        g.hand_regression_model = object()
+        g.config["Tracking"]["Hand"]["enable"] = True
+        g.config["Tracking"]["Hand"]["backend"] = "rtmpose"
+        g.config["Tracking"]["Hand"]["fallback_to_mediapipe"] = True
+        fake_hand = FakeClosable()
+
+        with (
+            mock.patch("utils.tracking.initialize_rtmpose_hand", side_effect=FileNotFoundError("missing")),
+            mock.patch("utils.tracking.initialize_hand", return_value=fake_hand) as init_hand,
+        ):
+            self.tracker._ensure_hand()
+
+        self.assertIs(g.hand_detector, fake_hand)
+        self.assertEqual(g.config["Tracking"]["Hand"]["backend"], "mediapipe")
+        init_hand.assert_called_once()
 
 
 if __name__ == "__main__":
