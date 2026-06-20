@@ -1,11 +1,15 @@
 import mediapipe as mp
 import numpy as np
 import math
+from pathlib import Path
 from tracker.face.tongue import mouth_roi_on_image, detect_tongue
 import utils.globals as g
 from mediapipe.framework.formats import landmark_pb2
 from mediapipe import solutions
 from scipy.spatial.transform import Rotation as R
+
+FACE_MODEL_PATH = Path(__file__).resolve().parents[2] / "models" / "face_landmarker.task"
+
 
 def draw_face_landmarks(rgb_image):
     face_landmarks_list = g.face_landmarks or getattr(g, "maxine_face_landmarks", None)
@@ -276,7 +280,7 @@ def initialize_face(tongue_model, output_mode="full"):
     FaceLandmarkerOptions = mp.tasks.vision.FaceLandmarkerOptions
     VisionRunningMode = mp.tasks.vision.RunningMode
 
-    model = BaseOptions(model_asset_path="./models/face_landmarker.task")
+    model = BaseOptions(model_asset_buffer=FACE_MODEL_PATH.read_bytes())
     options = FaceLandmarkerOptions(
         base_options=model,
         output_face_blendshapes=True,
