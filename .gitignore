@@ -209,3 +209,7 @@ __marimo__/
 # This project
 /build/
 /dist/
+
+
+
+models\mano_v1_2\*
