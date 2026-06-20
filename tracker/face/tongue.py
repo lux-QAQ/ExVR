@@ -11,6 +11,7 @@ import utils.globals as g
 
 torch.set_num_threads(1)
 
+MAXINE_MOUTH_ROI_INDICES = [98, 104, 101, 107]
 MAXINE_LANDMARK_MAPPING_PATH = Path(__file__).resolve().parents[2] / "settings" / "maxine_landmark_mapping.json"
 _maxine_landmark_mapping = None
 
@@ -145,7 +146,7 @@ def _mouth_indices_for_landmarks(face_landmarks):
     if count >= 468:
         return [57, 287, 164, 18]
     mapping = _load_maxine_landmark_mapping()
-    indices = mapping.get("mouth_roi_indices", [76, 82, 2, 16])
+    indices = mapping.get("mouth_roi_indices", MAXINE_MOUTH_ROI_INDICES)
     if all(0 <= int(idx) < count for idx in indices):
         return [int(idx) for idx in indices]
     return []

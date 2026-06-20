@@ -79,10 +79,10 @@ class Phase567Tests(unittest.TestCase):
 
     def test_maxine_landmarks_can_drive_tongue_roi(self) -> None:
         landmarks = [_point(0.5, 0.5) for _ in range(126)]
-        landmarks[76] = _point(0.35, 0.48)
-        landmarks[82] = _point(0.65, 0.50)
-        landmarks[2] = _point(0.50, 0.43)
-        landmarks[16] = _point(0.50, 0.58)
+        landmarks[98] = _point(0.35, 0.48)
+        landmarks[104] = _point(0.65, 0.50)
+        landmarks[101] = _point(0.50, 0.43)
+        landmarks[107] = _point(0.50, 0.58)
 
         roi = mouth_roi_on_image(np.zeros((240, 320, 3), dtype=np.uint8), landmarks)
 

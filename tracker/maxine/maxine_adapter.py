@@ -271,9 +271,11 @@ def _map_head(face_result, image_width: int, image_height: int) -> tuple[tuple[f
 
 
 def _eye_values_from_blendshape_buffer(values: list[float]) -> tuple[float, float, float, float]:
-    eye_yaw_left = (-values[15] + values[13] - values[14] + values[16]) / 2.0
-    eye_pitch_left = float(np.clip((values[11] - 0.5) + (values[12] - 0.5), -1.0, 0.1))
-    return eye_yaw_left, eye_pitch_left, eye_yaw_left, eye_pitch_left
+    eye_yaw_left = float(np.clip(values[13] - values[15], -1.0, 1.0))
+    eye_yaw_right = float(np.clip(values[16] - values[14], -1.0, 1.0))
+    eye_pitch_left = float(np.clip(values[11] - values[17], -1.0, 1.0))
+    eye_pitch_right = float(np.clip(values[12] - values[18], -1.0, 1.0))
+    return eye_yaw_left, eye_pitch_left, eye_yaw_right, eye_pitch_right
 
 
 def _to_normalized_landmarks(face_result, image_width: int, image_height: int):

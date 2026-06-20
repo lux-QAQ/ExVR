@@ -117,7 +117,7 @@
         },
         "Hand": {
             "enable": true,
-            "backend": "rtmpose",
+            "backend": "mediapipe",
             "fallback_to_mediapipe": true,
             "x_scalar": 1.1,
             "y_scalar": 1.0,
@@ -229,6 +229,9 @@
             "face_temporal_filter": 55,
             "face_pose_mode": 1,
             "enable_cheek_puff": true,
+            "expression_mesh_preview": true,
+            "expression_render_model": "face_model3.nvf",
+            "expression_preview_size": 720,
             "body_mode": 0,
             "body_fullbody_only": false,
             "body_postprocess_joint_angle": true,
@@ -286,12 +289,33 @@
         },
         "RTMPoseHand": {
             "enable": true,
-            "backend": "tensorrt",
-            "model_path": "",
+            "backend": "auto",
+            "model_path": "models/rtmpose_hand/rtmpose_hand.onnx",
             "input_size": 256,
+            "normalize": true,
+            "mean": [
+                123.675,
+                116.28,
+                103.53
+            ],
+            "std": [
+                58.395,
+                57.12,
+                57.375
+            ],
+            "simcc_split_ratio": 2.0,
+            "keypoint_threshold": 0.015,
+            "hand_score_threshold": 0.03,
+            "min_valid_keypoints": 8,
             "roi_min_confidence": 0.35,
             "roi_scale": 2.4,
             "previous_roi_scale": 1.8,
+            "min_roi_size": 64.0,
+            "roi_hold_frames": 8,
+            "max_low_score_frames": 3,
+            "fp16": true,
+            "intra_op_num_threads": 1,
+            "inter_op_num_threads": 1,
             "providers": []
         }
     }

@@ -4,6 +4,7 @@ import math
 import cv2
 from pathlib import Path
 from tracker.face.tongue import mouth_roi_on_image, detect_tongue
+from tracker.face.expression_mesh_preview import render_expression_mesh_preview
 import utils.globals as g
 from mediapipe.framework.formats import landmark_pb2
 from mediapipe import solutions
@@ -23,68 +24,131 @@ def _bs(values, name, default=0.0):
 
 def draw_expression_avatar(rgb_image):
     height, width = rgb_image.shape[:2]
-    canvas = np.full((height, width, 3), 245, dtype=np.uint8)
+    mesh_preview = render_expression_mesh_preview(width, height)
+    if mesh_preview is not None:
+        return mesh_preview
+
+    canvas = np.full((height, width, 3), 236, dtype=np.uint8)
     values = _blendshape_snapshot()
 
     center = (width // 2, height // 2)
-    face_radius = max(20, min(width, height) // 4)
+    face_radius = max(20, int(min(width, height) * 0.34))
     jaw_open = _bs(values, "JawOpen")
+    jaw_left = _bs(values, "JawLeft") - _bs(values, "JawRight")
     smile = (_bs(values, "MouthSmileLeft") + _bs(values, "MouthSmileRight")) * 0.5
     frown = (_bs(values, "MouthFrownLeft") + _bs(values, "MouthFrownRight")) * 0.5
     pucker = _bs(values, "MouthPucker")
+    funnel = _bs(values, "MouthFunnel")
+    mouth_left = _bs(values, "MouthLeft") - _bs(values, "MouthRight")
+    mouth_stretch = (_bs(values, "MouthStretchLeft") + _bs(values, "MouthStretchRight")) * 0.5
+    upper_up = (_bs(values, "MouthUpperUpLeft") + _bs(values, "MouthUpperUpRight")) * 0.5
+    lower_down = (_bs(values, "MouthLowerDownLeft") + _bs(values, "MouthLowerDownRight")) * 0.5
     blink_l = max(_bs(values, "EyeBlinkLeft"), _bs(values, "EyeSquintLeft") * 0.7)
     blink_r = max(_bs(values, "EyeBlinkRight"), _bs(values, "EyeSquintRight") * 0.7)
+    wide_l = _bs(values, "EyeWideLeft")
+    wide_r = _bs(values, "EyeWideRight")
+    eye_yaw_l = _bs(values, "EyeYawLeft", 0.5) * 2.0 - 1.0
+    eye_yaw_r = _bs(values, "EyeYawRight", 0.5) * 2.0 - 1.0
+    eye_pitch_l = _bs(values, "EyePitchLeft", 0.5) * 2.0 - 1.0
+    eye_pitch_r = _bs(values, "EyePitchRight", 0.5) * 2.0 - 1.0
     brow_up = _bs(values, "BrowInnerUp")
     brow_down_l = _bs(values, "BrowDownLeft")
     brow_down_r = _bs(values, "BrowDownRight")
+    brow_outer_l = _bs(values, "BrowOuterUpLeft")
+    brow_outer_r = _bs(values, "BrowOuterUpRight")
     cheek = _bs(values, "CheekPuff")
     tongue = _bs(values, "TongueOut")
+    tongue_x = _bs(values, "TongueX", 0.5) * 2.0 - 1.0
+    tongue_y = _bs(values, "TongueY", 0.5) * 2.0 - 1.0
+    sneer = (_bs(values, "NoseSneerLeft") + _bs(values, "NoseSneerRight")) * 0.5
 
     skin_color = (235, 198, 170)
+    shadow_color = (210, 170, 145)
     outline_color = (70, 70, 70)
+
+    neck_w = max(8, int(face_radius * 0.48))
+    cv2.rectangle(
+        canvas,
+        (center[0] - neck_w // 2, center[1] + int(face_radius * 0.82)),
+        (center[0] + neck_w // 2, min(height, center[1] + int(face_radius * 1.55))),
+        skin_color,
+        -1,
+    )
+    cv2.ellipse(
+        canvas,
+        (center[0], min(height + face_radius // 3, center[1] + int(face_radius * 1.55))),
+        (int(face_radius * 1.15), int(face_radius * 0.35)),
+        0,
+        180,
+        360,
+        (70, 95, 135),
+        -1,
+    )
     cv2.ellipse(canvas, center, (face_radius, int(face_radius * 1.18)), 0, 0, 360, skin_color, -1)
     cv2.ellipse(canvas, center, (face_radius, int(face_radius * 1.18)), 0, 0, 360, outline_color, 2)
+    cv2.ellipse(canvas, (center[0], center[1] + int(face_radius * 0.42)), (int(face_radius * 0.72), int(face_radius * 0.55)), 0, 0, 180, shadow_color, 1)
 
     eye_y = center[1] - int(face_radius * 0.25)
     eye_dx = int(face_radius * 0.42)
-    eye_w = max(4, int(face_radius * 0.18))
-    eye_h_l = max(2, int(face_radius * 0.10 * (1.0 - blink_l)))
-    eye_h_r = max(2, int(face_radius * 0.10 * (1.0 - blink_r)))
-    cv2.ellipse(canvas, (center[0] - eye_dx, eye_y), (eye_w, eye_h_l), 0, 0, 360, (30, 30, 30), -1)
-    cv2.ellipse(canvas, (center[0] + eye_dx, eye_y), (eye_w, eye_h_r), 0, 0, 360, (30, 30, 30), -1)
+    eye_w = max(5, int(face_radius * 0.19))
+    eye_h_l = max(2, int(face_radius * (0.10 + wide_l * 0.07) * (1.0 - blink_l * 0.92)))
+    eye_h_r = max(2, int(face_radius * (0.10 + wide_r * 0.07) * (1.0 - blink_r * 0.92)))
+
+    def draw_eye(cx, cy, ew, eh, yaw, pitch):
+        cv2.ellipse(canvas, (cx, cy), (ew, eh), 0, 0, 360, (252, 252, 248), -1)
+        cv2.ellipse(canvas, (cx, cy), (ew, eh), 0, 0, 360, outline_color, 1)
+        pupil_x = cx + int(yaw * ew * 0.42)
+        pupil_y = cy - int(pitch * eh * 0.45)
+        cv2.circle(canvas, (pupil_x, pupil_y), max(2, int(eh * 0.70)), (25, 25, 25), -1)
+
+    draw_eye(center[0] - eye_dx, eye_y, eye_w, eye_h_l, eye_yaw_l, eye_pitch_l)
+    draw_eye(center[0] + eye_dx, eye_y, eye_w, eye_h_r, eye_yaw_r, eye_pitch_r)
 
     brow_y = eye_y - int(face_radius * (0.23 + brow_up * 0.18))
     cv2.line(
         canvas,
-        (center[0] - eye_dx - eye_w, brow_y + int(brow_down_l * face_radius * 0.18)),
-        (center[0] - eye_dx + eye_w, brow_y),
+        (center[0] - eye_dx - eye_w, brow_y - int(brow_outer_l * face_radius * 0.14) + int(brow_down_l * face_radius * 0.18)),
+        (center[0] - eye_dx + eye_w, brow_y - int(brow_up * face_radius * 0.10)),
         outline_color,
         2,
     )
     cv2.line(
         canvas,
-        (center[0] + eye_dx - eye_w, brow_y),
-        (center[0] + eye_dx + eye_w, brow_y + int(brow_down_r * face_radius * 0.18)),
+        (center[0] + eye_dx - eye_w, brow_y - int(brow_up * face_radius * 0.10)),
+        (center[0] + eye_dx + eye_w, brow_y - int(brow_outer_r * face_radius * 0.14) + int(brow_down_r * face_radius * 0.18)),
         outline_color,
         2,
     )
+
+    nose_y = center[1] + int(face_radius * 0.08)
+    nose_w = max(4, int(face_radius * (0.08 + sneer * 0.05)))
+    nose_h = max(8, int(face_radius * 0.22))
+    cv2.line(canvas, (center[0], eye_y + int(face_radius * 0.08)), (center[0] - nose_w, nose_y + nose_h), shadow_color, 2)
+    cv2.line(canvas, (center[0] - nose_w, nose_y + nose_h), (center[0] + nose_w, nose_y + nose_h), shadow_color, 2)
 
     cheek_radius = max(2, int(face_radius * (0.05 + cheek * 0.10)))
     cv2.circle(canvas, (center[0] - int(face_radius * 0.55), center[1] + int(face_radius * 0.08)), cheek_radius, (220, 150, 160), -1)
     cv2.circle(canvas, (center[0] + int(face_radius * 0.55), center[1] + int(face_radius * 0.08)), cheek_radius, (220, 150, 160), -1)
 
-    mouth_y = center[1] + int(face_radius * 0.42)
-    mouth_w = max(8, int(face_radius * (0.35 + smile * 0.25 - pucker * 0.18)))
-    mouth_h = max(3, int(face_radius * (0.05 + jaw_open * 0.35 + frown * 0.05)))
-    curve = int(face_radius * (smile - frown) * 0.18)
-    cv2.ellipse(canvas, (center[0], mouth_y - curve), (mouth_w, mouth_h), 0, 0, 180 if smile >= frown else -180, (90, 35, 45), 3)
+    mouth_x = center[0] + int((mouth_left + jaw_left * 0.35) * face_radius * 0.22)
+    mouth_y = center[1] + int(face_radius * (0.40 + jaw_open * 0.12 - upper_up * 0.04 + lower_down * 0.06))
+    mouth_w = max(8, int(face_radius * (0.34 + smile * 0.25 + mouth_stretch * 0.20 - pucker * 0.20 - funnel * 0.12)))
+    mouth_h = max(3, int(face_radius * (0.035 + jaw_open * 0.34 + lower_down * 0.12 + frown * 0.04)))
+    curve = int(face_radius * (smile - frown) * 0.20)
+    if jaw_open > 0.10 or funnel > 0.10:
+        cv2.ellipse(canvas, (mouth_x, mouth_y), (mouth_w, mouth_h), 0, 0, 360, (75, 25, 40), -1)
+        teeth_h = max(2, int(mouth_h * (0.24 + upper_up * 0.28)))
+        cv2.ellipse(canvas, (mouth_x, mouth_y - int(mouth_h * 0.38)), (max(4, mouth_w - 2), teeth_h), 0, 0, 180, (245, 245, 235), -1)
+    cv2.ellipse(canvas, (mouth_x, mouth_y - curve), (mouth_w, mouth_h), 0, 0, 180 if smile >= frown else -180, (90, 35, 45), 3)
     if jaw_open > 0.12:
-        cv2.ellipse(canvas, (center[0], mouth_y), (mouth_w, mouth_h), 0, 0, 360, (80, 30, 45), -1)
+        cv2.ellipse(canvas, (mouth_x, mouth_y), (mouth_w, mouth_h), 0, 0, 360, (80, 30, 45), 1)
     if tongue > 0.15:
         tongue_h = max(3, int(face_radius * tongue * 0.25))
-        cv2.ellipse(canvas, (center[0], mouth_y + tongue_h), (max(4, mouth_w // 3), tongue_h), 0, 0, 180, (190, 80, 105), -1)
+        tongue_center = (mouth_x + int(tongue_x * mouth_w * 0.25), mouth_y + tongue_h + int(tongue_y * tongue_h * 0.45))
+        cv2.ellipse(canvas, tongue_center, (max(4, mouth_w // 3), tongue_h), 0, 0, 180, (190, 80, 105), -1)
+        cv2.line(canvas, (tongue_center[0], tongue_center[1] - tongue_h // 2), (tongue_center[0], tongue_center[1] + tongue_h // 3), (160, 55, 85), 1)
 
-    cv2.putText(canvas, "Expression", (12, max(24, height // 24)), cv2.FONT_HERSHEY_SIMPLEX, 0.7, outline_color, 2, cv2.LINE_AA)
+    cv2.putText(canvas, "Expression Preview", (12, max(24, height // 24)), cv2.FONT_HERSHEY_SIMPLEX, 0.7, outline_color, 2, cv2.LINE_AA)
     return canvas
 
 

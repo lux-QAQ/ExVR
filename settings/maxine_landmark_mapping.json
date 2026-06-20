@@ -1,5 +1,5 @@
 {
     "source": "nvidia_maxine_126_landmarks",
-    "mouth_roi_indices": [76, 82, 2, 16],
-    "notes": "Used for Python tongue ROI when Tracking.Tongue.backend is python_maxine_landmarks. If these SDK landmark indices are tuned later, update this file without changing code."
+    "mouth_roi_indices": [98, 104, 101, 107],
+    "notes": "Used for Python tongue ROI when Tracking.Tongue.backend is python_maxine_landmarks. Indices are right mouth corner, left mouth corner, upper lip middle top, lower lip middle bottom from AR-SDK-Samples utils/featureVertexName.cpp."
 }

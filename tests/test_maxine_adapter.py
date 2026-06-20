@@ -51,6 +51,14 @@ class MaxineAdapterTests(unittest.TestCase):
         expressions[1] = 0.35
         expressions[6] = 0.2
         expressions[7] = 0.8
+        expressions[12] = 0.6
+        expressions[13] = 0.2
+        expressions[14] = 0.8
+        expressions[15] = 0.1
+        expressions[16] = 0.2
+        expressions[17] = 0.7
+        expressions[18] = 0.1
+        expressions[19] = 0.9
         expressions[26] = 0.65
         landmarks2d = [_point2(320.0, 240.0) for _ in range(126)]
         landmarks3d = [_point3(0.0, 0.0, 1.0) for _ in range(126)]
@@ -105,6 +113,10 @@ class MaxineAdapterTests(unittest.TestCase):
         self.assertEqual(g.data["BlendShapes"][25]["v"], 0.65)
         self.assertAlmostEqual(g.data["HeadImagePosition"][0]["v"], 0.5)
         self.assertAlmostEqual(g.data["HeadImagePosition"][1]["v"], 0.5)
+        self.assertAlmostEqual(g.data["BlendShapes"][56]["v"], 0.6)
+        self.assertAlmostEqual(g.data["BlendShapes"][57]["v"], 0.5)
+        self.assertAlmostEqual(g.data["BlendShapes"][59]["v"], 0.6)
+        self.assertAlmostEqual(g.data["BlendShapes"][60]["v"], -0.7)
         self.assertGreater(g.face_version, before_version)
         self.assertIsNotNone(g.maxine_face_result)
         self.assertIsNotNone(g.maxine_face_landmarks)

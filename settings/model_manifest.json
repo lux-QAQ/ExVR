@@ -1,0 +1,46 @@
+{
+    "version": 1,
+    "groups": [
+        {
+            "id": "rtmpose_hand",
+            "name": "RTMPose Hand",
+            "description": "RTMPose hand pose package. The pose model is used by ExVR now; the detector is kept with the group for future standalone hand detection.",
+            "primary_file": "pose",
+            "config_path": [
+                "Model",
+                "RTMPoseHand",
+                "model_path"
+            ],
+            "activation_path": [
+                "Tracking",
+                "Hand",
+                "backend"
+            ],
+            "activation_values": [
+                "rtmpose"
+            ],
+            "files": [
+                {
+                    "id": "pose",
+                    "name": "RTMPose Hand Pose ONNX",
+                    "path": "models/rtmpose_hand/rtmpose_hand.onnx",
+                    "archive_member": "end2end.onnx",
+                    "required": true,
+                    "urls": [
+                        "https://download.openmmlab.com/mmpose/v1/projects/rtmposev1/onnx_sdk/rtmpose-m_simcc-hand5_pt-aic-coco_210e-256x256-74fb594_20230320.zip"
+                    ]
+                },
+                {
+                    "id": "detector",
+                    "name": "RTMDet Hand Detector ONNX",
+                    "path": "models/rtmpose_hand/rtmdet_hand.onnx",
+                    "archive_member": "end2end.onnx",
+                    "required": false,
+                    "urls": [
+                        "https://download.openmmlab.com/mmpose/v1/projects/rtmposev1/onnx_sdk/rtmdet_nano_8xb32-300e_hand-267f9c8f.zip"
+                    ]
+                }
+            ]
+        }
+    ]
+}

@@ -79,6 +79,12 @@ def calc_angle(vec1, vec2):
         dot = np.dot(vec1, vec2)
         return np.degrees(np.abs(np.arctan2(cross, dot)))
 
+def _safe_normalized(vec, fallback):
+    norm = np.linalg.norm(vec)
+    if not np.isfinite(norm) or norm < 1e-6:
+        return np.asarray(fallback, dtype=np.float64)
+    return vec / norm
+
 def finger_handling(hand_pose):
     global finger_mapper
     finger_curl= {}
@@ -344,7 +350,8 @@ def hand_pred_handling(detection_result):
                 _,_,_ = hand_is_changed("hand_change", hand_name, hand_landmarks,
                                                        [0,1,17],
                                                        0)
-            if hand.classification[0].score < g.config["Tracking"]["Hand"]["hand_confidence"] or (g.config["Tracking"]["LeftController"]["enable"] and hand_name=="Left") or (g.config["Tracking"]["RightController"]["enable"] and hand_name=="Right"):
+            hand_confidence = float(hand.classification[0].score)
+            if hand_confidence < g.config["Tracking"]["Hand"]["hand_confidence"] or (g.config["Tracking"]["LeftController"]["enable"] and hand_name=="Left") or (g.config["Tracking"]["RightController"]["enable"] and hand_name=="Right"):
                 continue
             if hand_name == "Left":
                 hand_detection_counts["Left"] += 2
@@ -422,9 +429,9 @@ def hand_pred_handling(detection_result):
             z = hand_pose[0] - hand_pose[17]
             x = np.cross(hand_pose[1] - hand_pose[0], z)
             y = np.cross(z, x)
-            x = x / np.linalg.norm(x)
-            y = y / np.linalg.norm(y)
-            z = z / np.linalg.norm(z)
+            x = _safe_normalized(x, [1.0, 0.0, 0.0])
+            y = _safe_normalized(y, [0.0, 1.0, 0.0])
+            z = _safe_normalized(z, [0.0, 0.0, 1.0])
 
             wrist_matrix = np.vstack((x, y, z)).T
             wrist_rot = R.from_matrix(wrist_matrix).as_euler("xyz", degrees=True)
