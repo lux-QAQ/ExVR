@@ -1,6 +1,7 @@
 import mediapipe as mp
 import numpy as np
 import math
+import cv2
 from pathlib import Path
 from tracker.face.tongue import mouth_roi_on_image, detect_tongue
 import utils.globals as g
@@ -9,6 +10,87 @@ from mediapipe import solutions
 from scipy.spatial.transform import Rotation as R
 
 FACE_MODEL_PATH = Path(__file__).resolve().parents[2] / "models" / "face_landmarker.task"
+
+
+def _blendshape_snapshot():
+    with g.data_lock:
+        return {item["k"]: float(item["v"]) for item in g.data.get("BlendShapes", []) if "k" in item}
+
+
+def _bs(values, name, default=0.0):
+    return float(np.clip(values.get(name, default), 0.0, 1.0))
+
+
+def draw_expression_avatar(rgb_image):
+    height, width = rgb_image.shape[:2]
+    canvas = np.full((height, width, 3), 245, dtype=np.uint8)
+    values = _blendshape_snapshot()
+
+    center = (width // 2, height // 2)
+    face_radius = max(20, min(width, height) // 4)
+    jaw_open = _bs(values, "JawOpen")
+    smile = (_bs(values, "MouthSmileLeft") + _bs(values, "MouthSmileRight")) * 0.5
+    frown = (_bs(values, "MouthFrownLeft") + _bs(values, "MouthFrownRight")) * 0.5
+    pucker = _bs(values, "MouthPucker")
+    blink_l = max(_bs(values, "EyeBlinkLeft"), _bs(values, "EyeSquintLeft") * 0.7)
+    blink_r = max(_bs(values, "EyeBlinkRight"), _bs(values, "EyeSquintRight") * 0.7)
+    brow_up = _bs(values, "BrowInnerUp")
+    brow_down_l = _bs(values, "BrowDownLeft")
+    brow_down_r = _bs(values, "BrowDownRight")
+    cheek = _bs(values, "CheekPuff")
+    tongue = _bs(values, "TongueOut")
+
+    skin_color = (235, 198, 170)
+    outline_color = (70, 70, 70)
+    cv2.ellipse(canvas, center, (face_radius, int(face_radius * 1.18)), 0, 0, 360, skin_color, -1)
+    cv2.ellipse(canvas, center, (face_radius, int(face_radius * 1.18)), 0, 0, 360, outline_color, 2)
+
+    eye_y = center[1] - int(face_radius * 0.25)
+    eye_dx = int(face_radius * 0.42)
+    eye_w = max(4, int(face_radius * 0.18))
+    eye_h_l = max(2, int(face_radius * 0.10 * (1.0 - blink_l)))
+    eye_h_r = max(2, int(face_radius * 0.10 * (1.0 - blink_r)))
+    cv2.ellipse(canvas, (center[0] - eye_dx, eye_y), (eye_w, eye_h_l), 0, 0, 360, (30, 30, 30), -1)
+    cv2.ellipse(canvas, (center[0] + eye_dx, eye_y), (eye_w, eye_h_r), 0, 0, 360, (30, 30, 30), -1)
+
+    brow_y = eye_y - int(face_radius * (0.23 + brow_up * 0.18))
+    cv2.line(
+        canvas,
+        (center[0] - eye_dx - eye_w, brow_y + int(brow_down_l * face_radius * 0.18)),
+        (center[0] - eye_dx + eye_w, brow_y),
+        outline_color,
+        2,
+    )
+    cv2.line(
+        canvas,
+        (center[0] + eye_dx - eye_w, brow_y),
+        (center[0] + eye_dx + eye_w, brow_y + int(brow_down_r * face_radius * 0.18)),
+        outline_color,
+        2,
+    )
+
+    cheek_radius = max(2, int(face_radius * (0.05 + cheek * 0.10)))
+    cv2.circle(canvas, (center[0] - int(face_radius * 0.55), center[1] + int(face_radius * 0.08)), cheek_radius, (220, 150, 160), -1)
+    cv2.circle(canvas, (center[0] + int(face_radius * 0.55), center[1] + int(face_radius * 0.08)), cheek_radius, (220, 150, 160), -1)
+
+    mouth_y = center[1] + int(face_radius * 0.42)
+    mouth_w = max(8, int(face_radius * (0.35 + smile * 0.25 - pucker * 0.18)))
+    mouth_h = max(3, int(face_radius * (0.05 + jaw_open * 0.35 + frown * 0.05)))
+    curve = int(face_radius * (smile - frown) * 0.18)
+    cv2.ellipse(canvas, (center[0], mouth_y - curve), (mouth_w, mouth_h), 0, 0, 180 if smile >= frown else -180, (90, 35, 45), 3)
+    if jaw_open > 0.12:
+        cv2.ellipse(canvas, (center[0], mouth_y), (mouth_w, mouth_h), 0, 0, 360, (80, 30, 45), -1)
+    if tongue > 0.15:
+        tongue_h = max(3, int(face_radius * tongue * 0.25))
+        cv2.ellipse(canvas, (center[0], mouth_y + tongue_h), (max(4, mouth_w // 3), tongue_h), 0, 0, 180, (190, 80, 105), -1)
+
+    cv2.putText(canvas, "Expression", (12, max(24, height // 24)), cv2.FONT_HERSHEY_SIMPLEX, 0.7, outline_color, 2, cv2.LINE_AA)
+    return canvas
+
+
+def compose_expression_preview(rgb_image):
+    avatar = draw_expression_avatar(rgb_image)
+    return np.ascontiguousarray(np.concatenate((rgb_image, avatar), axis=1))
 
 
 def draw_face_landmarks(rgb_image):

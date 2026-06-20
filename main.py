@@ -30,7 +30,7 @@ from utils.actions import *
 import utils.globals as g
 from utils.data import setup_data,save_data
 from utils.hotkeys import stop_hotkeys, apply_hotkeys
-from tracker.face.face import draw_face_landmarks
+from tracker.face.face import compose_expression_preview, draw_face_landmarks
 from tracker.face.tongue import draw_tongue_position
 from tracker.hand.hand import draw_hand_landmarks
 from tracker.pose.pose import draw_pose_landmarks
@@ -41,6 +41,21 @@ from tracker.controller.controller import *
 import numpy as np
 import warnings
 warnings.filterwarnings("ignore")
+
+RESOLUTION_OPTIONS = [
+    (160, 90),
+    (160, 120),
+    (320, 180),
+    (320, 240),
+    (640, 360),
+    (640, 480),
+    (800, 450),
+    (800, 600),
+    (1280, 720),
+    (1920, 1080),
+    (2560, 1440),
+    (3840, 2160),
+]
 
 
 class VideoCaptureThread(QThread):
@@ -94,7 +109,7 @@ class VideoCaptureThread(QThread):
                         rgb_image = draw_pose_landmarks(rgb_image)
                     if g.config["Tracking"]["Hand"]["enable"]:
                         rgb_image = draw_hand_landmarks(rgb_image)
-                    rgb_image = cv2.resize(rgb_image, (640, 480))
+                    rgb_image = compose_expression_preview(rgb_image)
                     h, w, ch = rgb_image.shape
                     bytes_per_line = ch * w
                     convert_to_Qt_format = QImage(
@@ -181,6 +196,41 @@ class VideoWindow(QMainWindow):
         self.camera_fps_selection.currentIndexChanged.connect(self.update_camera_fps)
         camera_layout.addWidget(self.camera_fps_selection)
         layout.addLayout(camera_layout)
+
+        input_layout = QHBoxLayout()
+        input_layout.addWidget(QLabel("Maxine Input", self))
+        self.maxine_resolution_selection = QComboBox(self)
+        self.populate_resolution_combo(
+            self.maxine_resolution_selection,
+            (
+                g.config["Model"]["Maxine"].get("camera_width", 640),
+                g.config["Model"]["Maxine"].get("camera_height", 480),
+            ),
+        )
+        self.maxine_resolution_selection.currentIndexChanged.connect(self.update_maxine_resolution)
+        input_layout.addWidget(self.maxine_resolution_selection)
+        self.maxine_preserve_aspect_checkbox = QCheckBox("Keep AR", self)
+        self.maxine_preserve_aspect_checkbox.clicked.connect(
+            lambda value: self.set_config_bool(("Model", "Maxine", "preserve_aspect"), value)
+        )
+        input_layout.addWidget(self.maxine_preserve_aspect_checkbox)
+        input_layout.addWidget(QLabel("Hand/Tongue Input", self))
+        self.hand_input_resolution_selection = QComboBox(self)
+        self.populate_resolution_combo(
+            self.hand_input_resolution_selection,
+            (
+                g.config["Tracking"]["Hand"].get("input_width", 640),
+                g.config["Tracking"]["Hand"].get("input_height", 480),
+            ),
+        )
+        self.hand_input_resolution_selection.currentIndexChanged.connect(self.update_hand_input_resolution)
+        input_layout.addWidget(self.hand_input_resolution_selection)
+        self.hand_preserve_aspect_checkbox = QCheckBox("Keep AR", self)
+        self.hand_preserve_aspect_checkbox.clicked.connect(
+            lambda value: self.set_config_bool(("Tracking", "Hand", "preserve_aspect"), value)
+        )
+        input_layout.addWidget(self.hand_preserve_aspect_checkbox)
+        layout.addLayout(input_layout)
 
         self.priority_selection = QComboBox(self)
         self.priority_selection.addItems(["IDLE_PRIORITY_CLASS", "BELOW_NORMAL_PRIORITY_CLASS", "NORMAL_PRIORITY_CLASS", "ABOVE_NORMAL_PRIORITY_CLASS", "HIGH_PRIORITY_CLASS", "REALTIME_PRIORITY_CLASS"])
@@ -278,6 +328,11 @@ class VideoWindow(QMainWindow):
             lambda: self.set_tracking_config("Pose", self.checkbox5.isChecked())
         )
         checkbox_layout.addWidget(self.checkbox5)
+        self.body_checkbox = QCheckBox("Body", self)
+        self.body_checkbox.clicked.connect(
+            lambda: self.set_tracking_config("Body", self.body_checkbox.isChecked())
+        )
+        checkbox_layout.addWidget(self.body_checkbox)
         layout.addLayout(checkbox_layout)
 
         checkbox_layout_1 = QHBoxLayout()
@@ -291,7 +346,50 @@ class VideoWindow(QMainWindow):
             lambda: self.toggle_finger_action(self.checkbox7.isChecked())
         )
         checkbox_layout_1.addWidget(self.checkbox7)
+        self.body_shoulders_checkbox = QCheckBox("Shoulders", self)
+        self.body_shoulders_checkbox.clicked.connect(
+            lambda value: self.set_config_bool(("Tracking", "Body", "send_shoulders"), value)
+        )
+        checkbox_layout_1.addWidget(self.body_shoulders_checkbox)
+        self.body_elbows_checkbox = QCheckBox("Elbows", self)
+        self.body_elbows_checkbox.clicked.connect(
+            lambda value: self.set_config_bool(("Tracking", "Body", "send_elbows"), value)
+        )
+        checkbox_layout_1.addWidget(self.body_elbows_checkbox)
+        self.maxine_wrist_checkbox = QCheckBox("Maxine Wrist", self)
+        self.maxine_wrist_checkbox.clicked.connect(
+            lambda value: self.set_config_bool(("Tracking", "Hand", "use_maxine_wrist_position"), value)
+        )
+        checkbox_layout_1.addWidget(self.maxine_wrist_checkbox)
         layout.addLayout(checkbox_layout_1)
+
+        backend_layout = QHBoxLayout()
+        backend_layout.addWidget(QLabel("Face", self))
+        self.face_backend_selection = QComboBox(self)
+        self.face_backend_selection.addItems(["maxine", "mediapipe"])
+        self.face_backend_selection.currentTextChanged.connect(lambda value: self.set_backend("Face", value))
+        backend_layout.addWidget(self.face_backend_selection)
+        backend_layout.addWidget(QLabel("Head", self))
+        self.head_backend_selection = QComboBox(self)
+        self.head_backend_selection.addItems(["maxine", "mediapipe"])
+        self.head_backend_selection.currentTextChanged.connect(lambda value: self.set_backend("Head", value))
+        backend_layout.addWidget(self.head_backend_selection)
+        backend_layout.addWidget(QLabel("Pose", self))
+        self.pose_backend_selection = QComboBox(self)
+        self.pose_backend_selection.addItems(["maxine", "onnx"])
+        self.pose_backend_selection.currentTextChanged.connect(lambda value: self.set_backend("Pose", value))
+        backend_layout.addWidget(self.pose_backend_selection)
+        self.maxine_temporal_checkbox = QCheckBox("Maxine Temporal", self)
+        self.maxine_temporal_checkbox.clicked.connect(
+            lambda value: self.set_config_bool(("Model", "Maxine", "temporal"), value)
+        )
+        backend_layout.addWidget(self.maxine_temporal_checkbox)
+        self.maxine_cuda_graph_checkbox = QCheckBox("CUDA Graph", self)
+        self.maxine_cuda_graph_checkbox.clicked.connect(
+            lambda value: self.set_config_bool(("Model", "Maxine", "use_cuda_graph"), value)
+        )
+        backend_layout.addWidget(self.maxine_cuda_graph_checkbox)
+        layout.addLayout(backend_layout)
 
         slider_layout = QHBoxLayout()
         self.slider1 = QSlider(Qt.Horizontal)
@@ -428,6 +526,9 @@ class VideoWindow(QMainWindow):
         self.set_face_button = QPushButton("Set Face", self)
         self.set_face_button.clicked.connect(self.face_dialog)
         config_layout.addWidget(self.set_face_button)
+        self.advanced_tracking_button = QPushButton("Tracking Settings", self)
+        self.advanced_tracking_button.clicked.connect(self.tracking_settings_dialog)
+        config_layout.addWidget(self.advanced_tracking_button)
         self.update_config_button = QPushButton("Update Config", self)
         self.update_config_button.clicked.connect(lambda:(g.update_configs(),self.update_checkboxes(), self.update_sliders()))
         config_layout.addWidget(self.update_config_button)
@@ -525,6 +626,133 @@ class VideoWindow(QMainWindow):
 
         self.dialog.exec_()
 
+    def tracking_settings_dialog(self):
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Tracking Settings")
+        dialog.resize(self.width, self.height)
+        layout = QVBoxLayout(dialog)
+        scroll_area = QScrollArea()
+        scroll_area.setWidgetResizable(True)
+        form_widget = QWidget()
+        form_layout = QGridLayout(form_widget)
+        editors = []
+
+        def add_row(row, label, path, kind):
+            form_layout.addWidget(QLabel(label), row, 0)
+            value = self.get_config_value(path)
+            if kind == "bool":
+                editor = QCheckBox()
+                editor.setChecked(bool(value))
+                form_layout.addWidget(editor, row, 1)
+            else:
+                editor = QLineEdit(str(value))
+                if kind in {"float", "int"}:
+                    editor.setValidator(QDoubleValidator())
+                form_layout.addWidget(editor, row, 1)
+            editors.append((path, editor, kind))
+
+        rows = [
+            ("ARSDK Root", ("Model", "Maxine", "arsdk_root"), "str"),
+            ("Maxine Module Dir", ("Model", "Maxine", "module_dir"), "str"),
+            ("Maxine SDK Library Dir", ("Model", "Maxine", "sdk_library_dir"), "str"),
+            ("Maxine Model Dir", ("Model", "Maxine", "model_dir"), "str"),
+            ("Face Temporal Filter", ("Model", "Maxine", "face_temporal_filter"), "int"),
+            ("Face Pose Mode", ("Model", "Maxine", "face_pose_mode"), "int"),
+            ("Enable Cheek Puff", ("Model", "Maxine", "enable_cheek_puff"), "bool"),
+            ("Body Confidence On", ("Model", "Maxine", "body_confidence_on"), "float"),
+            ("Body Confidence Hold", ("Model", "Maxine", "body_confidence_hold"), "float"),
+            ("Body Hold Frames", ("Model", "Maxine", "body_hold_frames"), "int"),
+            ("Body Use CUDA Graph", ("Model", "Maxine", "use_cuda_graph"), "bool"),
+            ("Body Temporal", ("Model", "Maxine", "temporal"), "bool"),
+            ("Hand Detection Confidence", ("Model", "Hand", "min_hand_detection_confidence"), "float"),
+            ("Hand Tracking Confidence", ("Model", "Hand", "min_tracking_confidence"), "float"),
+            ("Pinch On Threshold", ("Tracking", "Hand", "pinch_on_threshold"), "float"),
+            ("Pinch Off Threshold", ("Tracking", "Hand", "pinch_off_threshold"), "float"),
+            ("Pinch Smoothing Alpha", ("Tracking", "Hand", "pinch_smoothing_alpha"), "float"),
+            ("Hand Position Change Threshold", ("Tracking", "Hand", "position_change_threshold"), "float"),
+            ("Hand Rotation Change Threshold", ("Tracking", "Hand", "rotation_change_threshold"), "float"),
+            ("Face Detection Confidence", ("Model", "Face", "min_face_detection_confidence"), "float"),
+            ("Face Presence Confidence", ("Model", "Face", "min_face_presence_confidence"), "float"),
+            ("Face Tracking Confidence", ("Model", "Face", "min_tracking_confidence"), "float"),
+        ]
+        for row, (label, path, kind) in enumerate(rows):
+            add_row(row, label, path, kind)
+
+        scroll_area.setWidget(form_widget)
+        layout.addWidget(scroll_area)
+        save_button = QPushButton("Apply", dialog)
+
+        def apply_settings():
+            for path, editor, kind in editors:
+                if kind == "bool":
+                    value = editor.isChecked()
+                elif kind == "int":
+                    value = int(float(editor.text()))
+                elif kind == "float":
+                    value = float(editor.text())
+                else:
+                    value = editor.text()
+                self.set_config_value(path, value)
+            self.update_checkboxes()
+            self.update_sliders()
+            dialog.close()
+
+        save_button.clicked.connect(apply_settings)
+        layout.addWidget(save_button)
+        dialog.exec_()
+
+    def get_config_value(self, path):
+        target = g.config
+        for key in path:
+            target = target[key]
+        return target
+
+    def set_config_value(self, path, value):
+        target = g.config
+        for key in path[:-1]:
+            target = target[key]
+        target[path[-1]] = value
+
+    def set_config_bool(self, path, value):
+        self.set_config_value(path, bool(value))
+
+    def set_backend(self, key, value):
+        if key in g.config["Tracking"]:
+            g.config["Tracking"][key]["backend"] = value
+
+    def select_combo_data(self, combo, value):
+        index = combo.findData(value)
+        if index >= 0:
+            combo.setCurrentIndex(index)
+
+    def select_combo_text(self, combo, value):
+        index = combo.findText(str(value))
+        if index >= 0:
+            combo.setCurrentIndex(index)
+
+    def populate_resolution_combo(self, combo, current_resolution):
+        for width, height in RESOLUTION_OPTIONS:
+            gcd = np.gcd(width, height)
+            aspect_ratio = f"{width // gcd}:{height // gcd}"
+            combo.addItem(f"{width} x {height} ({aspect_ratio})", (width, height))
+        self.select_combo_data(combo, tuple(current_resolution))
+
+    def update_maxine_resolution(self):
+        current_resolution = self.maxine_resolution_selection.currentData()
+        if current_resolution:
+            width, height = current_resolution
+            g.config["Model"]["Maxine"]["camera_width"] = width
+            g.config["Model"]["Maxine"]["camera_height"] = height
+            print(f"Maxine input updated to: {width} x {height}")
+
+    def update_hand_input_resolution(self):
+        current_resolution = self.hand_input_resolution_selection.currentData()
+        if current_resolution:
+            width, height = current_resolution
+            g.config["Tracking"]["Hand"]["input_width"] = width
+            g.config["Tracking"]["Hand"]["input_height"] = height
+            print(f"Hand/Tongue input updated to: {width} x {height}")
+
     def flip_x(self, value):
         g.config["Setting"]["flip_x"] = value
 
@@ -545,11 +773,36 @@ class VideoWindow(QMainWindow):
         self.checkbox3.setChecked(g.config["Tracking"]["Tongue"]["enable"])
         self.checkbox4.setChecked(g.config["Tracking"]["Hand"]["enable"])
         self.checkbox5.setChecked(g.config["Tracking"]["Pose"]["enable"])
+        self.body_checkbox.setChecked(g.config["Tracking"].get("Body", {}).get("enable", False))
         self.checkbox6.setChecked(g.config["Tracking"]["Hand"]["enable_hand_down"])
         self.checkbox7.setChecked(g.config["Tracking"]["Hand"]["enable_finger_action"])
+        self.body_shoulders_checkbox.setChecked(g.config["Tracking"].get("Body", {}).get("send_shoulders", True))
+        self.body_elbows_checkbox.setChecked(g.config["Tracking"].get("Body", {}).get("send_elbows", True))
+        self.maxine_wrist_checkbox.setChecked(g.config["Tracking"]["Hand"].get("use_maxine_wrist_position", True))
         self.controller_checkbox1.setChecked(g.config["Tracking"]["LeftController"]["enable"])
         self.controller_checkbox2.setChecked(g.config["Tracking"]["RightController"]["enable"])
         self.mouse_checkbox.setChecked(g.config["Mouse"]["enable"])
+        self.maxine_preserve_aspect_checkbox.setChecked(g.config["Model"]["Maxine"].get("preserve_aspect", True))
+        self.hand_preserve_aspect_checkbox.setChecked(g.config["Tracking"]["Hand"].get("preserve_aspect", True))
+        self.maxine_temporal_checkbox.setChecked(g.config["Model"]["Maxine"].get("temporal", True))
+        self.maxine_cuda_graph_checkbox.setChecked(g.config["Model"]["Maxine"].get("use_cuda_graph", True))
+        self.select_combo_text(self.face_backend_selection, g.config["Tracking"]["Face"].get("backend", "maxine"))
+        self.select_combo_text(self.head_backend_selection, g.config["Tracking"]["Head"].get("backend", "maxine"))
+        self.select_combo_text(self.pose_backend_selection, g.config["Tracking"]["Pose"].get("backend", "maxine"))
+        self.select_combo_data(
+            self.maxine_resolution_selection,
+            (
+                g.config["Model"]["Maxine"].get("camera_width", 640),
+                g.config["Model"]["Maxine"].get("camera_height", 480),
+            ),
+        )
+        self.select_combo_data(
+            self.hand_input_resolution_selection,
+            (
+                g.config["Tracking"]["Hand"].get("input_width", 640),
+                g.config["Tracking"]["Hand"].get("input_height", 480),
+            ),
+        )
 
     def set_scalar(self, value, axis):
         slider_value = value / 100.0
@@ -841,16 +1094,7 @@ class VideoWindow(QMainWindow):
 
     def update_frame(self, image):
         if self.video_thread and self.video_thread.show_image:
-            target_width = self.image_label.width()
-            target_height = self.image_label.height()
-
-            scaled_image = image.scaled(
-                target_width,
-                target_height,
-                Qt.KeepAspectRatio,
-                Qt.SmoothTransformation
-            )
-            self.image_label.setPixmap(QPixmap.fromImage(scaled_image))
+            self.image_label.setPixmap(QPixmap.fromImage(image))
             self.image_label.setAlignment(Qt.AlignCenter)
 
     def populate_camera_list(self):
@@ -868,24 +1112,8 @@ class VideoWindow(QMainWindow):
             self.camera_selection.addItem(device.name)
 
     def populate_resolution_list(self):
-        resolutions = [
-            (160, 90),
-            (160, 120),
-            (320, 180),
-            (320, 240),
-            (640, 360),
-            (640, 480),
-            (800, 450),
-            (800, 600),
-            (1280, 720),
-            (1920, 1080),
-            (2560, 1440),
-            (3840, 2160)
-        ]
-        for width, height in resolutions:
-            gcd = np.gcd(width, height)
-            aspect_ratio = f"{width // gcd}:{height // gcd}"
-            self.camera_resolution_selection.addItem(f"{width} x {height} ({aspect_ratio})", (width, height))
+        resolutions = RESOLUTION_OPTIONS
+        self.populate_resolution_combo(self.camera_resolution_selection, (g.config["Setting"]["camera_width"], g.config["Setting"]["camera_height"]))
         config_width = int(g.config["Setting"]["camera_width"])
         config_height = int(g.config["Setting"]["camera_height"])
         config_resolution = (config_width, config_height)
@@ -898,7 +1126,7 @@ class VideoWindow(QMainWindow):
     def populate_fps_list(self):
         fps_list = [30,60]
         for fps in fps_list:
-            self.camera_fps_selection.addItem(f"{fps} FPS")
+            self.camera_fps_selection.addItem(f"{fps} FPS", fps)
         config_fps = int(g.config["Setting"]["camera_fps"])
         if config_fps in fps_list:
             index = fps_list.index(config_fps)
@@ -913,6 +1141,11 @@ class VideoWindow(QMainWindow):
             width, height = current_resolution
             g.config["Setting"]["camera_width"] = width
             g.config["Setting"]["camera_height"] = height
+            if self.video_thread and self.video_thread.video_capture:
+                self.video_thread.width = width
+                self.video_thread.height = height
+                self.video_thread.video_capture.set(cv2.CAP_PROP_FRAME_WIDTH, width)
+                self.video_thread.video_capture.set(cv2.CAP_PROP_FRAME_HEIGHT, height)
             print(f"Resolution updated to: {width} x {height}")
 
     def update_camera_fps(self):
@@ -920,6 +1153,9 @@ class VideoWindow(QMainWindow):
         current_fps = self.camera_fps_selection.currentData()
         if current_fps:
             g.config["Setting"]["camera_fps"] = current_fps
+            if self.video_thread and self.video_thread.video_capture:
+                self.video_thread.fps = current_fps
+                self.video_thread.video_capture.set(cv2.CAP_PROP_FPS, current_fps)
             print(f"FPS updated to: {current_fps}")
 
     def update_camera_ip(self, value):
