@@ -8,13 +8,21 @@ from mediapipe import solutions
 from scipy.spatial.transform import Rotation as R
 
 def draw_face_landmarks(rgb_image):
-    face_landmarks_list = g.face_landmarks
+    face_landmarks_list = g.face_landmarks or getattr(g, "maxine_face_landmarks", None)
 
     if face_landmarks_list is None:
         return rgb_image
 
     for idx in range(len(face_landmarks_list)):
         face_landmarks = face_landmarks_list[idx]
+        if len(face_landmarks) < 468:
+            height, width = rgb_image.shape[:2]
+            for landmark in face_landmarks:
+                x = int(float(landmark.x) * width)
+                y = int(float(landmark.y) * height)
+                if 0 <= x < width and 0 <= y < height:
+                    cv2.circle(rgb_image, (x, y), 1, (0, 255, 0), -1)
+            continue
 
         face_landmarks_proto = landmark_pb2.NormalizedLandmarkList()
         face_landmarks_proto.landmark.extend([landmark_pb2.NormalizedLandmark(x=landmark.x, y=landmark.y, z=landmark.z) for landmark in face_landmarks])

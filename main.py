@@ -84,14 +84,13 @@ class VideoCaptureThread(QThread):
                 if g.config["Setting"]["flip_y"]:
                     rgb_image = cv2.flip(rgb_image, 0)
 
-                tracking_image = rgb_image.copy() if self.show_image else rgb_image
-                self.tracker.process_frames(tracking_image)
+                self.tracker.process_frames(rgb_image)
                 if self.show_image:
                     if g.config["Tracking"]["Head"]["enable"] or g.config["Tracking"]["Face"]["enable"]:
                         rgb_image = draw_face_landmarks(rgb_image)
                     if g.config["Tracking"]["Tongue"]["enable"]:
                         rgb_image = draw_tongue_position(rgb_image)
-                    if g.config["Tracking"]["Pose"]["enable"]:
+                    if g.config["Tracking"]["Pose"]["enable"] or g.config["Tracking"].get("Body", {}).get("enable", False):
                         rgb_image = draw_pose_landmarks(rgb_image)
                     if g.config["Tracking"]["Hand"]["enable"]:
                         rgb_image = draw_hand_landmarks(rgb_image)

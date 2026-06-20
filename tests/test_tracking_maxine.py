@@ -4,6 +4,8 @@ import copy
 import unittest
 from unittest import mock
 
+import numpy as np
+
 import utils.globals as g
 import utils.tracking as tracking
 
@@ -26,6 +28,7 @@ class TrackingMaxineTests(unittest.TestCase):
         self.tracker = tracking.Tracker.__new__(tracking.Tracker)
         self.tracker.face_tongue_enabled = None
         self.tracker.face_output_mode = None
+        self.tracker.maxine_input_size = None
 
     def tearDown(self) -> None:
         g.config = self._config
@@ -40,6 +43,38 @@ class TrackingMaxineTests(unittest.TestCase):
         with mock.patch("utils.tracking.initialize_maxine_bridge", return_value=fake_bridge):
             self.tracker._ensure_maxine()
         self.assertIs(g.maxine_bridge, fake_bridge)
+
+    def test_process_frames_resizes_maxine_input_to_preserved_aspect_bound(self) -> None:
+        class FakeBridge:
+            def __init__(self) -> None:
+                self.shape = None
+
+            def process_rgb(self, image):
+                self.shape = image.shape
+                return object()
+
+        g.maxine_bridge = None
+        g.config["Tracking"]["Face"]["enable"] = True
+        g.config["Tracking"]["Face"]["backend"] = "maxine"
+        g.config["Tracking"]["Head"]["enable"] = False
+        g.config["Tracking"]["Body"]["enable"] = False
+        g.config["Tracking"]["Pose"]["enable"] = False
+        g.config["Tracking"]["Hand"]["enable"] = False
+        g.config["Tracking"]["Tongue"]["enable"] = False
+        g.config["Model"]["Maxine"]["camera_width"] = 640
+        g.config["Model"]["Maxine"]["camera_height"] = 480
+        g.config["Model"]["Maxine"]["preserve_aspect"] = True
+        fake_bridge = FakeBridge()
+
+        with (
+            mock.patch("utils.tracking.initialize_maxine_bridge", return_value=fake_bridge) as init_bridge,
+            mock.patch("utils.tracking.apply_maxine_result") as apply_result,
+        ):
+            self.tracker.process_frames(np.zeros((1080, 1920, 3), dtype=np.uint8))
+
+        init_bridge.assert_called_once_with(frame_size=(640, 360))
+        self.assertEqual(fake_bridge.shape, (360, 640, 3))
+        self.assertEqual(apply_result.call_args.args[1], (360, 640, 3))
 
     def test_ensure_pose_closes_onnx_pose_when_backend_is_maxine(self) -> None:
         fake_pose = FakeClosable()

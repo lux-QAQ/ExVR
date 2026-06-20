@@ -63,10 +63,15 @@ def draw_pose_landmarks(rgb_image):
             keypoints = list(getattr(g.pose_landmarks, "keypoints2d", []))
             scores = list(getattr(g.pose_landmarks, "confidence", []))
             thr = g.config.get("Model", {}).get("Maxine", {}).get("body_confidence_hold", 0.2)
+            source_shape = getattr(g, "maxine_body_image_shape", None) or rgb_image.shape
+            scale_x = rgb_image.shape[1] / max(1, int(source_shape[1]))
+            scale_y = rgb_image.shape[0] / max(1, int(source_shape[0]))
             for idx, point in enumerate(keypoints):
                 score = scores[idx] if idx < len(scores) else 0.0
                 if score > thr:
                     x, y = _point_xy(point)
+                    x *= scale_x
+                    y *= scale_y
                     cv2.circle(rgb_image, (int(x), int(y)), 2, (0, 255, 0), -1)
             for u, v in MAXINE_BODY_SKELETON:
                 if u < len(keypoints) and v < len(keypoints):
@@ -75,6 +80,10 @@ def draw_pose_landmarks(rgb_image):
                     if score_u > thr and score_v > thr:
                         ux, uy = _point_xy(keypoints[u])
                         vx, vy = _point_xy(keypoints[v])
+                        ux *= scale_x
+                        uy *= scale_y
+                        vx *= scale_x
+                        vy *= scale_y
                         cv2.line(rgb_image, (int(ux), int(uy)), (int(vx), int(vy)), (0, 255, 255), 1)
             return rgb_image
 

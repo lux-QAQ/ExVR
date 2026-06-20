@@ -25,6 +25,13 @@ BODY_TRACKER_KEYPOINTS = {
     "RightShoulder": 21,
     "LeftElbow": 22,
     "RightElbow": 23,
+    "LeftWrist": 24,
+    "RightWrist": 25,
+}
+
+HAND_WRIST_SLOTS = {
+    "LeftWrist": ("LeftHandPosition", (70, 71, 72)),
+    "RightWrist": ("RightHandPosition", (76, 77, 78)),
 }
 
 
@@ -112,7 +119,11 @@ def import_exvr_maxine(config: dict[str, Any] | None = None):
     return exvr_maxine
 
 
-def create_bridge_config(exvr_maxine, config: dict[str, Any] | None = None):
+def create_bridge_config(
+    exvr_maxine,
+    config: dict[str, Any] | None = None,
+    frame_size: tuple[int, int] | None = None,
+):
     cfg = config if config is not None else g.config
     paths = resolve_maxine_paths(cfg)
     model_dir = paths["model_dir"]
@@ -131,8 +142,12 @@ def create_bridge_config(exvr_maxine, config: dict[str, Any] | None = None):
 
     bridge_cfg = exvr_maxine.MaxineBridgeConfig()
     bridge_cfg.model_dir = str(model_dir)
-    bridge_cfg.width = int(maxine_cfg.get("camera_width") or setting_cfg.get("camera_width", 640))
-    bridge_cfg.height = int(maxine_cfg.get("camera_height") or setting_cfg.get("camera_height", 480))
+    if frame_size is not None:
+        bridge_cfg.width = int(frame_size[0])
+        bridge_cfg.height = int(frame_size[1])
+    else:
+        bridge_cfg.width = int(maxine_cfg.get("camera_width") or setting_cfg.get("camera_width", 640))
+        bridge_cfg.height = int(maxine_cfg.get("camera_height") or setting_cfg.get("camera_height", 480))
     bridge_cfg.enable_face = (
         bool(maxine_cfg.get("enable", True))
         and (face_tracking.get("backend", "maxine") == "maxine" or head_tracking.get("backend", "maxine") == "maxine")
@@ -158,9 +173,9 @@ def create_bridge_config(exvr_maxine, config: dict[str, Any] | None = None):
     return bridge_cfg
 
 
-def initialize_maxine_bridge(config: dict[str, Any] | None = None):
+def initialize_maxine_bridge(config: dict[str, Any] | None = None, frame_size: tuple[int, int] | None = None):
     exvr_maxine = import_exvr_maxine(config)
-    bridge_config = create_bridge_config(exvr_maxine, config)
+    bridge_config = create_bridge_config(exvr_maxine, config, frame_size=frame_size)
     if not bridge_config.enable_face and not bridge_config.enable_body:
         return None
     return exvr_maxine.MaxineBridge(bridge_config)
@@ -397,7 +412,14 @@ def _should_send_tracker(name: str) -> bool:
         return body_cfg.get("send_shoulders", True)
     if "Elbow" in name:
         return body_cfg.get("send_elbows", True)
+    if "Wrist" in name:
+        return body_cfg.get("send_wrists", False) or _use_maxine_wrist_position()
     return True
+
+
+def _use_maxine_wrist_position() -> bool:
+    hand_cfg = g.config.get("Tracking", {}).get("Hand", {})
+    return bool(hand_cfg.get("use_maxine_wrist_position", True))
 
 
 def _write_body_data(name: str, state: BodyTrackerState) -> None:
@@ -411,13 +433,29 @@ def _write_body_data(name: str, state: BodyTrackerState) -> None:
             g.data[rot_key][i]["v"] = value
 
 
-def apply_maxine_body(body_result) -> None:
+def _write_maxine_wrist_hand_data(states: dict[str, BodyTrackerState]) -> None:
+    if not _use_maxine_wrist_position():
+        return
+    for wrist_name, (data_key, latest_indices) in HAND_WRIST_SLOTS.items():
+        state = states.get(wrist_name)
+        if state is None or not state.enabled:
+            continue
+        if g.config["Smoothing"]["enable"]:
+            for offset, value in zip(latest_indices, state.position):
+                g.latest_data[offset] = value
+        elif data_key in g.data:
+            for i, value in enumerate(state.position):
+                g.data[data_key][i]["v"] = value
+
+
+def apply_maxine_body(body_result, image_shape: tuple[int, int, int] | tuple[int, int] | None = None) -> None:
     if not getattr(body_result, "detected", False):
         with g.data_lock:
             for state in _body_state.values():
                 state.enabled = False
             g.maxine_body_trackers = dict(_body_state)
             g.maxine_body_result = body_result
+            g.maxine_body_image_shape = image_shape
             g.pose_landmarks = body_result
         return
 
@@ -465,8 +503,10 @@ def apply_maxine_body(body_result) -> None:
     with g.data_lock:
         for name, state in _body_state.items():
             _write_body_data(name, state)
+        _write_maxine_wrist_hand_data(_body_state)
         g.maxine_body_trackers = dict(_body_state)
         g.maxine_body_result = body_result
+        g.maxine_body_image_shape = image_shape
         g.pose_landmarks = body_result
 
 
@@ -474,4 +514,4 @@ def apply_maxine_result(frame_result, image_shape: tuple[int, int, int] | tuple[
     if getattr(frame_result, "face", None) is not None and frame_result.face.detected:
         apply_maxine_face(frame_result.face, image_shape)
     if getattr(frame_result, "body", None) is not None and frame_result.body.num_keypoints:
-        apply_maxine_body(frame_result.body)
+        apply_maxine_body(frame_result.body, image_shape)

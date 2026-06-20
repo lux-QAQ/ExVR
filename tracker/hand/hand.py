@@ -234,13 +234,20 @@ def write_hand_output(hand_name, wrist_rot, hand_position, fingers, rotation_cha
     pos_indices = (70, 71, 72) if is_left else (76, 77, 78)
     finger_indices = (82, 83, 84, 85, 86) if is_left else (87, 88, 89, 90, 91)
     data_prefix = "LeftHand" if is_left else "RightHand"
+    wrist_key = f"{hand_name}Wrist"
 
     with g.data_lock:
+        wrist_state = getattr(g, "maxine_body_trackers", {}).get(wrist_key)
+        maxine_wrist_active = (
+            g.config["Tracking"]["Hand"].get("use_maxine_wrist_position", True)
+            and wrist_state is not None
+            and getattr(wrist_state, "enabled", False)
+        )
         if g.config["Smoothing"]["enable"]:
             if rotation_changed:
                 for offset, value in zip(rot_indices, wrist_rot):
                     g.latest_data[offset] = value
-            if position_changed:
+            if position_changed and not maxine_wrist_active:
                 if not g.config["Tracking"]["Pose"]["enable"]:
                     g.latest_data[pos_indices[0]] = hand_position[0]
                     g.latest_data[pos_indices[1]] = hand_position[1]
@@ -251,7 +258,7 @@ def write_hand_output(hand_name, wrist_rot, hand_position, fingers, rotation_cha
             if rotation_changed:
                 for idx, value in enumerate(wrist_rot):
                     g.data[f"{data_prefix}Rotation"][idx]["v"] = value
-            if position_changed:
+            if position_changed and not maxine_wrist_active:
                 if not g.config["Tracking"]["Pose"]["enable"]:
                     g.data[f"{data_prefix}Position"][0]["v"] = hand_position[0]
                     g.data[f"{data_prefix}Position"][1]["v"] = hand_position[1]
