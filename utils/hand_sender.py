@@ -1,6 +1,7 @@
 from dataclasses import dataclass
 from pythonosc import udp_client
 import utils.globals as g
+import time
 
 def setup_controller():
     controller = GloveControllerSender(osc_ip=g.config["Sending"]["address"], osc_port=39570)
@@ -25,9 +26,43 @@ class GloveControllerSender:
 
         self.left_hand = Transform((0, 0, 0), (0, 0, 0, 1), (1.0, 1.0, 1.0, 1.0, 1.0),False,False,False,True)
         self.right_hand = Transform((0, 0, 0), (0, 0, 0, 1), (1.0, 1.0, 1.0, 1.0, 1.0),False,False,False,True)
+        self.keepalive_interval = 0.5
+        self.pose_epsilon = 1e-4
+        self._last_hand = {True: None, False: None}
+        self._last_hand_time = {True: 0.0, False: 0.0}
+        self._last_finger = {True: None, False: None}
+        self._last_finger_time = {True: 0.0, False: 0.0}
+        self._last_disabled = {True: None, False: None}
+        self._last_input = {}
+        self._last_input_time = {}
         self.vmt_init()
 
+    def _due(self, last_time):
+        return (time.monotonic() - last_time) >= self.keepalive_interval
+
+    def _values_changed(self, prev, curr, epsilon=None):
+        if prev is None:
+            return True
+        if len(prev) != len(curr):
+            return True
+        eps = self.pose_epsilon if epsilon is None else epsilon
+        return any(abs(float(a) - float(b)) > eps for a, b in zip(prev, curr))
+
+    def _input_changed_or_due(self, cache_key, status):
+        now = time.monotonic()
+        if self._last_input.get(cache_key) == status and (now - self._last_input_time.get(cache_key, 0.0)) < self.keepalive_interval:
+            return False
+        self._last_input[cache_key] = status
+        self._last_input_time[cache_key] = now
+        return True
+
     def send_hand(self, is_left_hand, target: Transform):
+        hand_key = tuple(target.position) + tuple(target.rotation)
+        if self._last_disabled[is_left_hand] is not True and not self._values_changed(self._last_hand[is_left_hand], hand_key) and not self._due(self._last_hand_time[is_left_hand]):
+            return
+        self._last_hand[is_left_hand] = hand_key
+        self._last_hand_time[is_left_hand] = time.monotonic()
+        self._last_disabled[is_left_hand] = False
         message = [
             1 if is_left_hand else 2,  # lefthand ? 1 : 2
             5 if is_left_hand else 6,  # enable
@@ -49,10 +84,19 @@ class GloveControllerSender:
         self.client.send_message("/VMT/Joint/Driver", message)
 
     def disable_hand(self,is_left_hand):
+        if self._last_disabled[is_left_hand] is True and not self._due(self._last_hand_time[is_left_hand]):
+            return
+        self._last_disabled[is_left_hand] = True
+        self._last_hand_time[is_left_hand] = time.monotonic()
         message = [1 if is_left_hand else 2, 0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0]
         self.client.send_message("/VMT/Room/Unity", message)
 
     def send_finger(self, is_left_hand, target: Transform):
+        finger_key = tuple(float(value) for value in target.finger)
+        if not self._values_changed(self._last_finger[is_left_hand], finger_key, 1e-3) and not self._due(self._last_finger_time[is_left_hand]):
+            return
+        self._last_finger[is_left_hand] = finger_key
+        self._last_finger_time[is_left_hand] = time.monotonic()
         for i, value in enumerate(target.finger):
             index = i + 1
             message_0 = [
@@ -67,14 +111,25 @@ class GloveControllerSender:
         self.client.send_message("/VMT/Skeleton/Apply", message_1)
 
     def send_button(self,is_left_hand, index,status):
+        cache_key = ("button", is_left_hand, index)
+        if not self._input_changed_or_due(cache_key, int(status)):
+            return
         message = [1 if is_left_hand else 2, int(index), 0.0, int(status)]
         self.client.send_message("/VMT/Input/Button", message)
 
     def send_trigger(self, is_left_hand, index, status=0.0):
-        message = [1 if is_left_hand else 2, int(index), 0.0, float(status)]
+        cache_key = ("trigger", is_left_hand, index)
+        status = float(status)
+        if not self._input_changed_or_due(cache_key, status):
+            return
+        message = [1 if is_left_hand else 2, int(index), 0.0, status]
         self.client.send_message("/VMT/Input/Trigger", message)
 
     def send_joystick(self, is_left_hand, index, status_0=0.0, status_1=0.0):
+        cache_key = ("joystick", is_left_hand, index)
+        status = (float(status_0), float(status_1))
+        if not self._input_changed_or_due(cache_key, status):
+            return
         message = [
             1 if is_left_hand else 2,  # lefthand ? 1 : 2
             int(index),
@@ -85,6 +140,9 @@ class GloveControllerSender:
         self.client.send_message("/VMT/Input/Joystick", message)
 
     def send_joystick_click(self,is_left_hand, index, status):
+        cache_key = ("joystick_click", is_left_hand, index)
+        if not self._input_changed_or_due(cache_key, int(status)):
+            return
         message = [
             1 if is_left_hand else 2,  # lefthand ? 1 : 2
             int(index),

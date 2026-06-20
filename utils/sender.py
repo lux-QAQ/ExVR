@@ -1,11 +1,33 @@
 import math
 import socket
 import struct
+import threading
 import time
 import utils.globals as g
 from scipy.spatial.transform import Rotation as R
 import numpy as np
 from utils.actions import set_head_yaw, set_head_pitch
+
+def copy_value_list(values):
+    return [value.copy() for value in values]
+
+HAND_SNAPSHOT_KEYS = (
+    "LeftHandPosition",
+    "LeftHandRotation",
+    "LeftHandFinger",
+    "RightHandPosition",
+    "RightHandRotation",
+    "RightHandFinger",
+    "LeftControllerPosition",
+    "LeftControllerRotation",
+    "LeftControllerFinger",
+    "RightControllerPosition",
+    "RightControllerRotation",
+    "RightControllerFinger",
+)
+
+def snapshot_hand_data(source):
+    return {key: copy_value_list(source[key]) for key in HAND_SNAPSHOT_KEYS}
 
 def get_value(value, value_d):
     if value["e"]:
@@ -26,15 +48,13 @@ def get_shift(value, value_d):
         return value_d["s"]
 
 def pack_data(data, default_data):
-    packed_data = b""
+    chunks = []
     for value, value_d in zip(data["BlendShapes"][1:], default_data["BlendShapes"][1:]):
         v = get_value(value, value_d) * value["w"]
         if np.abs(v) > value["max"]:
             v = np.sign(v) * value["max"]
-        packed_data += struct.pack(
-            ">f",  v
-        )
-    return packed_data
+        chunks.append(struct.pack(">f", v))
+    return b"".join(chunks)
 
 hmd_data_prev=None
 hmd_data_curr=None
@@ -80,13 +100,13 @@ def handling_hand_data(data, default_data):
         base_y_l=g.config["Tracking"]["LeftController"]["base_y"]
         base_z_l=g.config["Tracking"]["LeftController"]["base_z"]
         length_l=g.config["Tracking"]["LeftController"]["length"]
-        data[f"Left{left_hand_type}Position"][0]["v"],data[f"Left{left_hand_type}Position"][1]["v"],data[f"Left{left_hand_type}Position"][2]["v"] = calculate_endpoint([base_x_l,base_y_l,base_z_l], length_l, [yaw_l-40,pitch_l,roll_l])
+        endpoint_l = calculate_endpoint([base_x_l,base_y_l,base_z_l], length_l, [yaw_l-40,pitch_l,roll_l])
+        data[f"Left{left_hand_type}Position"][0]["v"],data[f"Left{left_hand_type}Position"][1]["v"],data[f"Left{left_hand_type}Position"][2]["v"] = endpoint_l
 
     x_l = get_value(data[f"Left{left_hand_type}Position"][0], default_data[f"Left{left_hand_type}Position"][0])
     y_l = get_value(data[f"Left{left_hand_type}Position"][1], default_data[f"Left{left_hand_type}Position"][1])
     z_l = get_value(data[f"Left{left_hand_type}Position"][2], default_data[f"Left{left_hand_type}Position"][2])
     quat_l = R.from_euler("xyz", [yaw_l, pitch_l, roll_l], degrees=True).as_quat()
-    matrix_l=R.from_euler("xyz", [yaw_l, pitch_l, roll_l], degrees=True).as_matrix()
     # Process right hand data
     yaw_r = get_value(
         data[f"Right{right_hand_type}Rotation"][0], default_data[f"Right{right_hand_type}Rotation"][0]
@@ -102,21 +122,16 @@ def handling_hand_data(data, default_data):
         base_y_r=g.config["Tracking"]["RightController"]["base_y"]
         base_z_r=g.config["Tracking"]["RightController"]["base_z"]
         length_r=g.config["Tracking"]["RightController"]["length"]
-        data[f"Right{right_hand_type}Position"][0]["v"],data[f"Right{right_hand_type}Position"][1]["v"],data[f"Right{right_hand_type}Position"][2]["v"] = calculate_endpoint([base_x_r,base_y_r,base_z_r], length_r, [yaw_r-40,pitch_r,roll_r])
+        endpoint_r = calculate_endpoint([base_x_r,base_y_r,base_z_r], length_r, [yaw_r-40,pitch_r,roll_r])
+        data[f"Right{right_hand_type}Position"][0]["v"],data[f"Right{right_hand_type}Position"][1]["v"],data[f"Right{right_hand_type}Position"][2]["v"] = endpoint_r
 
     x_r = get_value(data[f"Right{right_hand_type}Position"][0], default_data[f"Right{right_hand_type}Position"][0])
     y_r = get_value(data[f"Right{right_hand_type}Position"][1], default_data[f"Right{right_hand_type}Position"][1])
     z_r = get_value(data[f"Right{right_hand_type}Position"][2], default_data[f"Right{right_hand_type}Position"][2])
     quat_r = R.from_euler("xyz", [yaw_r, pitch_r, roll_r], degrees=True).as_quat()
-    matrix_r=R.from_euler("xyz", [yaw_r, pitch_r, roll_r], degrees=True).as_matrix()
 
     wrist_position_l = (x_l, y_l, z_l)
-    g.controller.left_hand.position = wrist_position_l
-    g.controller.left_hand.rotation = quat_l
-
     wrist_position_r = (x_r, y_r, z_r)
-    g.controller.right_hand.position = wrist_position_r
-    g.controller.right_hand.rotation = quat_r
 
     finger_l = tuple(
         get_value(v, v_d)
@@ -128,7 +143,15 @@ def handling_hand_data(data, default_data):
     )
     # print(f"Right{right_hand_type}Finger",finger_r)
 
+    return wrist_position_l, quat_l, finger_l, wrist_position_r, quat_r, finger_r
+
+def apply_hand_controller_state(hand_state):
+    wrist_position_l, quat_l, finger_l, wrist_position_r, quat_r, finger_r = hand_state
+    g.controller.left_hand.position = wrist_position_l
+    g.controller.left_hand.rotation = quat_l
     g.controller.left_hand.finger = finger_l
+    g.controller.right_hand.position = wrist_position_r
+    g.controller.right_hand.rotation = quat_r
     g.controller.right_hand.finger = finger_r
 
 prev_x=None
@@ -155,18 +178,81 @@ def send_mouse_position(data, default_data):
             prev_y = y
 
 def data_send_thread(target_ip):
+    workers = [
+        threading.Thread(target=face_send_thread, args=(target_ip,), daemon=True, name="FaceSender"),
+        threading.Thread(target=hmd_send_thread, args=(target_ip,), daemon=True, name="HmdSender"),
+        threading.Thread(target=hand_send_thread, daemon=True, name="HandSender"),
+    ]
+    for worker in workers:
+        worker.start()
+    while not g.stop_event.is_set():
+        g.stop_event.wait(0.1)
+    for worker in workers:
+        worker.join()
+
+def face_send_thread(target_ip):
     frame_duration = 1.0 / 60.0
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        while not g.stop_event.is_set():
+            if g.config["Tracking"]["Face"]["enable"]:
+                with g.data_lock:
+                    data_snapshot = {"BlendShapes": copy_value_list(g.data["BlendShapes"])}
+                    default_snapshot = {"BlendShapes": copy_value_list(g.default_data["BlendShapes"])}
+                    face_version = g.face_version
+                packed_data = pack_data(data_snapshot, default_snapshot)
+                try:
+                    sock.sendto(packed_data, (target_ip, 11111))
+                    g.sent_face_version = face_version
+                except OSError:
+                    pass
+            g.stop_event.wait(frame_duration)
+    finally:
+        sock.close()
+
+def hmd_send_thread(target_ip):
+    frame_duration = 1.0 / 60.0
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        while not g.stop_event.is_set():
+            packed_hmd_data = None
+            data_snapshot = None
+            default_snapshot = None
+            with g.data_lock:
+                if g.config['Mouse']["enable"]:
+                    send_mouse_position(g.data, g.default_data)
+                if g.config["Tracking"]["Head"]["enable"] or g.config["Mouse"]["enable"]:
+                    data_snapshot = {
+                        "Rotation": copy_value_list(g.data["Rotation"]),
+                        "Position": copy_value_list(g.data["Position"]),
+                    }
+                    default_snapshot = {
+                        "Rotation": copy_value_list(g.default_data["Rotation"]),
+                        "Position": copy_value_list(g.default_data["Position"]),
+                    }
+            if data_snapshot is not None:
+                packed_hmd_data = pack_hmd_data(data_snapshot, default_snapshot)
+            if packed_hmd_data is not None:
+                try:
+                    sock.sendto(packed_hmd_data, (target_ip, 4242))
+                except OSError:
+                    pass
+            g.stop_event.wait(frame_duration)
+    finally:
+        sock.close()
+
+def hand_send_thread():
+    frame_duration = 1.0 / 60.0
     while not g.stop_event.is_set():
-        if g.config['Mouse']["enable"]:
-            send_mouse_position(g.data, g.default_data)
-        if g.config["Tracking"]["Head"]["enable"] or g.config["Mouse"]["enable"]:
-            packed_hmd_data = pack_hmd_data(g.data, g.default_data)
-            sock.sendto(packed_hmd_data, (target_ip, 4242))
-        if g.config["Tracking"]["Face"]["enable"]:
-            packed_data = pack_data(g.data, g.default_data)
-            sock.sendto(packed_data, (target_ip, 11111))
         if g.config["Tracking"]["Hand"]["enable"] or g.config["Tracking"]["LeftController"]["enable"] or g.config["Tracking"]["RightController"]["enable"]:
-            handling_hand_data(g.data, g.default_data)
-            g.controller.update()
-        time.sleep(frame_duration)
+            with g.data_lock:
+                data_snapshot = snapshot_hand_data(g.data)
+                default_snapshot = snapshot_hand_data(g.default_data)
+            hand_state = handling_hand_data(data_snapshot, default_snapshot)
+            with g.data_lock:
+                apply_hand_controller_state(hand_state)
+            try:
+                g.controller.update()
+            except OSError:
+                pass
+        g.stop_event.wait(frame_duration)

@@ -186,23 +186,25 @@ def apply_hotkeys():
             if g.config['Setting']["only_ingame"] and not is_in_game():
                 # this ensure that it will not keep rotating
                 bound = g.config["Mouse"]["bound_threshold"] - 0.01 # i have no idea why it need -0.01
-                g.latest_data[117] = max(-bound, min(bound, g.latest_data[117]))
-                g.latest_data[118] = max(-bound, min(bound, g.latest_data[118]))
-                g.data["MousePosition"][0]["v"] = max(-bound, min(bound, 
-                                                    g.data["MousePosition"][0]["v"]))
-                g.data["MousePosition"][1]["v"] = max(-bound, min(bound, 
-                                                    g.data["MousePosition"][1]["v"]))
+                with g.data_lock:
+                    g.latest_data[117] = max(-bound, min(bound, g.latest_data[117]))
+                    g.latest_data[118] = max(-bound, min(bound, g.latest_data[118]))
+                    g.data["MousePosition"][0]["v"] = max(-bound, min(bound,
+                                                        g.data["MousePosition"][0]["v"]))
+                    g.data["MousePosition"][1]["v"] = max(-bound, min(bound,
+                                                        g.data["MousePosition"][1]["v"]))
                 return
             if monitor is None:
                 monitor = get_current_monitor(x, y)
             x_normalized = (x / monitor.width - 0.5)
             y_normalized = -(y / monitor.height - 0.5)
-            if g.config["Smoothing"]["enable"]:
-                g.latest_data[117] = x_normalized
-                g.latest_data[118] = y_normalized
-            else:
-                g.data["MousePosition"][0]["v"] = x_normalized
-                g.data["MousePosition"][1]["v"] = y_normalized
+            with g.data_lock:
+                if g.config["Smoothing"]["enable"]:
+                    g.latest_data[117] = x_normalized
+                    g.latest_data[118] = y_normalized
+                else:
+                    g.data["MousePosition"][0]["v"] = x_normalized
+                    g.data["MousePosition"][1]["v"] = y_normalized
 
 
     if mouse_actions:

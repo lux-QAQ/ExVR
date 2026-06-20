@@ -213,47 +213,52 @@ class ControllerApp(QThread):
             self.websocket_clients.remove(websocket)
 
     def update_controller_data(self, hand_name, hand_position, wrist_rot, finger_states):
-        if g.config["Smoothing"]["enable"]:
-            index_offset = 92 if hand_name == "Left" else 98
-            finger_offset = 104 if hand_name == "Left" else 109
-            g.latest_data[index_offset] = hand_position[0]
-            g.latest_data[index_offset + 1] = hand_position[1]
-            g.latest_data[index_offset + 2] = hand_position[2]
-            g.latest_data[index_offset + 3] = wrist_rot[0]
-            g.latest_data[index_offset + 4] = wrist_rot[1]
-            g.latest_data[index_offset + 5] = wrist_rot[2]
-            for i, finger_state in enumerate(finger_states):
-                g.latest_data[finger_offset + i] = finger_state
-        else:
-            for i, val in enumerate(wrist_rot):
-                g.data[f"{hand_name}ControllerRotation"][i]["v"] = val
-            for i, val in enumerate(hand_position):
-                g.data[f"{hand_name}ControllerPosition"][i]["v"] = val
-            for i, finger_state in enumerate(finger_states):
-                g.data[f"{hand_name}ControllerFinger"][i]["v"] = finger_state
+        with g.data_lock:
+            if g.config["Smoothing"]["enable"]:
+                index_offset = 92 if hand_name == "Left" else 98
+                finger_offset = 104 if hand_name == "Left" else 109
+                g.latest_data[index_offset] = hand_position[0]
+                g.latest_data[index_offset + 1] = hand_position[1]
+                g.latest_data[index_offset + 2] = hand_position[2]
+                g.latest_data[index_offset + 3] = wrist_rot[0]
+                g.latest_data[index_offset + 4] = wrist_rot[1]
+                g.latest_data[index_offset + 5] = wrist_rot[2]
+                for i, finger_state in enumerate(finger_states):
+                    g.latest_data[finger_offset + i] = finger_state
+            else:
+                for i, val in enumerate(wrist_rot):
+                    g.data[f"{hand_name}ControllerRotation"][i]["v"] = val
+                for i, val in enumerate(hand_position):
+                    g.data[f"{hand_name}ControllerPosition"][i]["v"] = val
+                for i, finger_state in enumerate(finger_states):
+                    g.data[f"{hand_name}ControllerFinger"][i]["v"] = finger_state
 
     def controller_handling(self, controller, is_left):
         hand_name = "Left" if is_left else "Right"
         prev_state = self.previous_states[hand_name]
 
         if controller.fingers != prev_state['fingers']:
-            for d in g.data[f"{hand_name}ControllerFinger"]:
-                d["e"]=False
-            for idx, value in enumerate(controller.fingers):
-                g.default_data[f"{hand_name}ControllerFinger"][idx]["v"] = value
+            with g.data_lock:
+                for d in g.data[f"{hand_name}ControllerFinger"]:
+                    d["e"]=False
+                for idx, value in enumerate(controller.fingers):
+                    g.default_data[f"{hand_name}ControllerFinger"][idx]["v"] = value
             prev_state["fingers"] = deepcopy(controller.fingers)
 
         if controller.slider != 0:
             head_pitch(True,controller.slider * g.config["Controller"]["pitch_scalar"])
         if controller.sliderClicked:
-            g.data["Rotation"][1]["s"] = g.default_data["Rotation"][1]["s"]
+            with g.data_lock:
+                g.data["Rotation"][1]["s"] = g.default_data["Rotation"][1]["s"]
 
         if controller.dial[0]!=0 or controller.dial[1]!=0:
-            g.data["Position"][0]["s"] +=  controller.dial[0] * g.config["Controller"]["movement_scalar"]
-            g.data["Position"][2]["s"] += -controller.dial[1] * g.config["Controller"]["movement_scalar"]
+            with g.data_lock:
+                g.data["Position"][0]["s"] +=  controller.dial[0] * g.config["Controller"]["movement_scalar"]
+                g.data["Position"][2]["s"] += -controller.dial[1] * g.config["Controller"]["movement_scalar"]
         if controller.dialClicked:
-            g.data["Position"][0]["s"] = g.default_data["Position"][0]["s"]
-            g.data["Position"][2]["s"] = g.default_data["Position"][2]["s"]
+            with g.data_lock:
+                g.data["Position"][0]["s"] = g.default_data["Position"][0]["s"]
+                g.data["Position"][2]["s"] = g.default_data["Position"][2]["s"]
 
         if controller.joystick != prev_state["joystick"]:
             g.controller.send_joystick(is_left, 1, controller.joystick[0], -controller.joystick[1])

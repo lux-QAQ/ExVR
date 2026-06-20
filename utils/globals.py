@@ -1,4 +1,4 @@
-from threading import Event
+from threading import Event, RLock
 from utils.config import setup_config, save_config
 from utils.data import setup_data, save_data
 from utils.hotkeys import setup_hotkeys,apply_hotkeys
@@ -13,6 +13,9 @@ data,default_data = setup_data()
 latest_data = [0.0] * (64 + 6 + 12 + 10 + 12 + 10 + 3 + 2)
 current_fps = 30
 stop_event = Event()
+data_lock = RLock()
+face_version = 0
+sent_face_version = 0
 controller=setup_controller()
 hotkey_config = setup_hotkeys()
 smoothing_config = setup_smoothing()

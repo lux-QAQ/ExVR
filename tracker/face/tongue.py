@@ -9,6 +9,14 @@ import utils.globals as g
 
 torch.set_num_threads(1)
 
+def get_tongue_device():
+    device_config = g.config.get("Model", {}).get("Tongue", {}).get("device", "auto")
+    if device_config == "cuda":
+        return torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    if device_config == "cpu":
+        return torch.device("cpu")
+    return torch.device("cuda" if torch.cuda.is_available() else "cpu")
+
 def draw_tongue_position(rgb_image):
     try:
         face_landmarks_list = g.face_landmarks
@@ -24,7 +32,8 @@ def draw_tongue_position(rgb_image):
             max_y = int(max([lm.y for lm in mouth_landmarks]) * rgb_image.shape[0])
 
             cv2.rectangle(rgb_image, (min_x, min_y), (max_x, max_y), (255, 0, 0), 2)
-            tongue_out = g.data["BlendShapes"][52]["v"]
+            with g.data_lock:
+                tongue_out = g.data["BlendShapes"][52]["v"]
             if tongue_out >= 0.0001:
                 height, width, _ = rgb_image.shape
                 left_corner, right_corner = mouth_landmarks[0], mouth_landmarks[1]
@@ -32,8 +41,9 @@ def draw_tongue_position(rgb_image):
                 dy = (right_corner.y - left_corner.y) * height
                 angle = math.degrees(math.atan2(dy, dx))
 
-                tongue_x = -g.data["BlendShapes"][62]["v"] * 32
-                tongue_y = -g.data["BlendShapes"][63]["v"] * 32
+                with g.data_lock:
+                    tongue_x = -g.data["BlendShapes"][62]["v"] * 32
+                    tongue_y = -g.data["BlendShapes"][63]["v"] * 32
 
                 center = ((min_x + max_x) // 2, (min_y + max_y) // 2)
                 M_inv = cv2.getRotationMatrix2D(center, -angle, 1.0)
@@ -102,17 +112,18 @@ class KeypointCNN(nn.Module):
 
 
 def initialize_tongue_model():
+    device = get_tongue_device()
     tongue_model = KeypointCNN()
     tongue_model.load_state_dict(
-        torch.load("./models/model_epoch_196.pth", weights_only=True)
+        torch.load("./models/model_epoch_196.pth", weights_only=True, map_location=device)
     )
+    tongue_model.to(device)
     tongue_model.eval()
     return tongue_model
 
 
 def mouth_roi_on_image(rgb_image, face_landmarks):
     try:
-
         mouth_landmarks = [face_landmarks[i] for i in [57, 287, 164, 18]]
 
         min_x = min([lm.x for lm in mouth_landmarks])
@@ -121,34 +132,50 @@ def mouth_roi_on_image(rgb_image, face_landmarks):
         max_y = max([lm.y for lm in mouth_landmarks])
 
         height, width, _ = rgb_image.shape
-        start_point = (int(min_x * width), int(min_y * height))
-        end_point = (int(max_x * width), int(max_y * height))
+        start_x, start_y = int(min_x * width), int(min_y * height)
+        end_x, end_y = int(max_x * width), int(max_y * height)
+        box_w = max(1, end_x - start_x)
+        box_h = max(1, end_y - start_y)
+        pad_x = max(8, int(box_w * 1.5))
+        pad_y = max(8, int(box_h * 1.5))
+
+        crop_x0 = max(0, start_x - pad_x)
+        crop_y0 = max(0, start_y - pad_y)
+        crop_x1 = min(width, end_x + pad_x)
+        crop_y1 = min(height, end_y + pad_y)
+        crop = rgb_image[crop_y0:crop_y1, crop_x0:crop_x1]
+        if crop.size == 0:
+            return None
 
         left_corner, right_corner = mouth_landmarks[0], mouth_landmarks[1]
         dx = (right_corner.x - left_corner.x) * width
         dy = (right_corner.y - left_corner.y) * height
         angle = math.degrees(math.atan2(dy, dx))
 
-        M = cv2.getRotationMatrix2D(((width // 2), (height // 2)), angle, 1.0)
-        rotated_image = cv2.warpAffine(rgb_image, M, (width, height))
+        crop_h, crop_w = crop.shape[:2]
+        center = (crop_w // 2, crop_h // 2)
+        M = cv2.getRotationMatrix2D(center, angle, 1.0)
+        rotated_crop = cv2.warpAffine(crop, M, (crop_w, crop_h))
 
         box = np.array(
             [
-                [start_point[0], start_point[1]],
-                [end_point[0], start_point[1]],
-                [end_point[0], end_point[1]],
-                [start_point[0], end_point[1]],
+                [start_x - crop_x0, start_y - crop_y0],
+                [end_x - crop_x0, start_y - crop_y0],
+                [end_x - crop_x0, end_y - crop_y0],
+                [start_x - crop_x0, end_y - crop_y0],
             ],
             dtype="float32",
         )
         box_rotated = cv2.transform(np.array([box]), M)[0]
 
         min_x_rot = max(0, int(min(box_rotated[:, 0])))
-        max_x_rot = min(width, int(max(box_rotated[:, 0])))
+        max_x_rot = min(crop_w, int(max(box_rotated[:, 0])))
         min_y_rot = max(0, int(min(box_rotated[:, 1])))
-        max_y_rot = min(height, int(max(box_rotated[:, 1])))
+        max_y_rot = min(crop_h, int(max(box_rotated[:, 1])))
+        if min_x_rot >= max_x_rot or min_y_rot >= max_y_rot:
+            return None
 
-        mouth_roi = rotated_image[min_y_rot:max_y_rot, min_x_rot:max_x_rot]
+        mouth_roi = rotated_crop[min_y_rot:max_y_rot, min_x_rot:max_x_rot]
         mouth_roi = cv2.cvtColor(mouth_roi, cv2.COLOR_RGB2GRAY)
         mouth_roi = cv2.resize(mouth_roi, (32, 32), interpolation=cv2.INTER_LINEAR)
         return mouth_roi
@@ -166,12 +193,13 @@ def detect_tongue(mouth_image, tongue_model, data):
     global tongue_count
     tongue_out, tongue_x, tongue_y = 0.0, 0.0, 0.0
     if mouth_image is not None:
-        with torch.no_grad():
+        device = next(tongue_model.parameters()).device
+        with torch.inference_mode():
             input_tensor = torch.from_numpy(mouth_image).view(1, 1, 32, 32).float()
-            input_tensor = input_tensor / 255.0
+            input_tensor = (input_tensor / 255.0).to(device)
             out_keypoints, out_classification = tongue_model(input_tensor)
             # out_keypoints = out_keypoints * out_classification
-            _, _, y, x = max_average_point(out_keypoints.numpy(), 5)
+            _, _, y, x = max_average_point(out_keypoints.detach().cpu().numpy(), 5)
         out_classification_value = out_classification.item()
     else:
         out_classification_value = 0.0
@@ -193,11 +221,14 @@ def detect_tongue(mouth_image, tongue_model, data):
             tongue_y = 0.0
         else:
             # print(tongue_count)
-            tongue_out = g.data["BlendShapes"][52]["v"]
-            tongue_x = g.data["BlendShapes"][62]["v"]
-            tongue_y = g.data["BlendShapes"][63]["v"]
+            with g.data_lock:
+                tongue_out = g.data["BlendShapes"][52]["v"]
+                tongue_x = g.data["BlendShapes"][62]["v"]
+                tongue_y = g.data["BlendShapes"][63]["v"]
     # Reset tongue if mouth is closed
-    if data["BlendShapes"][25]["v"] < g.config["Tracking"]["Tongue"]["mouth_close_threshold"]:
+    with g.data_lock:
+        mouth_closed = data["BlendShapes"][25]["v"] < g.config["Tracking"]["Tongue"]["mouth_close_threshold"]
+    if mouth_closed:
         # tongue_count = 0
         tongue_out = 0.0
         tongue_x = 0.0

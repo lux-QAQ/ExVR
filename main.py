@@ -84,7 +84,8 @@ class VideoCaptureThread(QThread):
                 if g.config["Setting"]["flip_y"]:
                     rgb_image = cv2.flip(rgb_image, 0)
 
-                self.tracker.process_frames(rgb_image)
+                tracking_image = rgb_image.copy() if self.show_image else rgb_image
+                self.tracker.process_frames(tracking_image)
                 if self.show_image:
                     if g.config["Tracking"]["Head"]["enable"] or g.config["Tracking"]["Face"]["enable"]:
                         rgb_image = draw_face_landmarks(rgb_image)
@@ -632,10 +633,11 @@ class VideoWindow(QMainWindow):
     def set_tracking_config(self, key, value):
         if key in g.config["Tracking"]:
             g.config["Tracking"][key]["enable"] = value
-        if key == "LeftController":
-            g.controller.left_hand.force_enable = value
-        if key == "RightController":
-            g.controller.right_hand.force_enable = value
+        with g.data_lock:
+            if key == "LeftController":
+                g.controller.left_hand.force_enable = value
+            if key == "RightController":
+                g.controller.right_hand.force_enable = value
 
     def toggle_mouse(self, value):
         g.config["Mouse"]["enable"] = value

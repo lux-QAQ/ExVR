@@ -93,6 +93,14 @@
             "enable_hand_down": true,
             "enable_hand_time": 5,
             "trigger_threshold": 0.5,
+            "pinch_enable": true,
+            "pinch_use_trigger": true,
+            "pinch_apply_to_fingers": false,
+            "pinch_on_threshold": 0.3,
+            "pinch_off_threshold": 0.42,
+            "pinch_confirm_frames": 2,
+            "pinch_release_frames": 2,
+            "pinch_smoothing_alpha": 0.5,
             "finger_action_threshold": 10,
             "enable_finger_action": true,
             "hand_detection_upper_threshold": 100,
@@ -182,6 +190,9 @@
             "model_complexity": 1,
             "min_pose_detection_confidence": 0.3,
             "model_provider": "DmlExecutionProvider"
+        },
+        "Tongue": {
+            "device": "auto"
         }
     }
 }

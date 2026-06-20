@@ -44,11 +44,15 @@ def draw_face_landmarks(rgb_image):
 
 def is_hand_in_face():
 
-    if not g.config["Tracking"]["Face"]["block"] or not g.face_landmarks or not g.hand_landmarks:
+    with g.data_lock:
+        face_landmarks = g.face_landmarks
+        hand_landmarks = g.hand_landmarks
+
+    if not g.config["Tracking"]["Face"]["block"] or not face_landmarks or not hand_landmarks:
         return 0.0
 
-    face_x = [f.x for f in g.face_landmarks[0]]
-    face_y = [f.y for f in g.face_landmarks[0]]
+    face_x = [f.x for f in face_landmarks[0]]
+    face_y = [f.y for f in face_landmarks[0]]
 
     min_x, max_x = min(face_x), max(face_x)
     min_y, max_y = min(face_y), max(face_y)
@@ -59,7 +63,7 @@ def is_hand_in_face():
     # target_indices = [0, 1, 2, 5, 9, 13, 17, 6, 10, 14, 18]
     target_indices = [0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20]
 
-    for hand in g.hand_landmarks:
+    for hand in hand_landmarks:
         hand_points = [(h.x, h.y) for i, h in enumerate(hand.landmark) if
                        i in target_indices and min_x <= h.x <= max_x and min_y <= h.y <= max_y]
         if hand_points:
@@ -74,10 +78,88 @@ def is_hand_in_face():
         return normalized_area
     return 0.0
 
+def write_face_output(
+    coverage_ratio,
+    eye_yaw_left,
+    eye_pitch_left,
+    eye_yaw_right,
+    eye_pitch_right,
+    tongue_out,
+    tongue_x,
+    tongue_y,
+    head_position,
+    head_rotation,
+    head_image_position,
+):
+    with g.data_lock:
+        face_unblocked = not coverage_ratio > g.config["Tracking"]["Face"]["face_block_threshold"]
+        position_unblocked = not coverage_ratio > g.config["Tracking"]["Face"]["position_block_threshold"]
+        rotation_unblocked = not coverage_ratio > g.config["Tracking"]["Face"]["rotation_block_threshold"]
+
+        if g.config["Smoothing"]["enable"]:
+            if face_unblocked:
+                g.latest_data[53] = 0.0
+                g.latest_data[54] = 0.0
+                g.latest_data[55] = 0.0
+                g.latest_data[56] = eye_yaw_left
+                g.latest_data[57] = eye_pitch_left
+                g.latest_data[58] = 0.0
+                g.latest_data[59] = eye_yaw_right
+                g.latest_data[60] = eye_pitch_right
+                g.latest_data[61] = 0.0
+                if g.config["Tracking"]["Tongue"]["enable"] and tongue_out is not None and tongue_x is not None and tongue_y is not None:
+                    g.latest_data[52] = tongue_out
+                    g.latest_data[62] = tongue_x
+                    g.latest_data[63] = tongue_y
+
+            if g.config["Tracking"]["Head"]["enable"]:
+                if position_unblocked:
+                    g.latest_data[64] = head_position[0]
+                    g.latest_data[65] = head_position[1]
+                    g.latest_data[66] = head_position[2]
+                if rotation_unblocked:
+                    g.latest_data[67] = head_rotation[0]
+                    g.latest_data[68] = head_rotation[1]
+                    g.latest_data[69] = head_rotation[2]
+            if position_unblocked:
+                g.latest_data[114] = head_image_position[0]
+                g.latest_data[115] = head_image_position[1]
+                g.latest_data[116] = head_image_position[2]
+        else:
+            if face_unblocked:
+                g.data["BlendShapes"][53]["v"] = 0.0
+                g.data["BlendShapes"][54]["v"] = 0.0
+                g.data["BlendShapes"][55]["v"] = 0.0
+                g.data["BlendShapes"][56]["v"] = eye_yaw_left
+                g.data["BlendShapes"][57]["v"] = eye_pitch_left
+                g.data["BlendShapes"][58]["v"] = 0.0
+                g.data["BlendShapes"][59]["v"] = eye_yaw_right
+                g.data["BlendShapes"][60]["v"] = eye_pitch_right
+                g.data["BlendShapes"][61]["v"] = 0.0
+                if g.config["Tracking"]["Tongue"]["enable"] and tongue_out is not None and tongue_x is not None and tongue_y is not None:
+                    g.data["BlendShapes"][52]["v"] = tongue_out
+                    g.data["BlendShapes"][62]["v"] = tongue_x
+                    g.data["BlendShapes"][63]["v"] = tongue_y
+
+            if g.config["Tracking"]["Head"]["enable"]:
+                if position_unblocked:
+                    g.data["Position"][0]["v"] = head_position[0]
+                    g.data["Position"][1]["v"] = head_position[1]
+                    g.data["Position"][2]["v"] = head_position[2]
+                if rotation_unblocked:
+                    g.data["Rotation"][0]["v"] = head_rotation[0]
+                    g.data["Rotation"][1]["v"] = head_rotation[1]
+                    g.data["Rotation"][2]["v"] = head_rotation[2]
+            if position_unblocked:
+                g.data["HeadImagePosition"][0]["v"] = head_image_position[0]
+                g.data["HeadImagePosition"][1]["v"] = head_image_position[1]
+                g.data["HeadImagePosition"][2]["v"] = head_image_position[2]
+
 def face_pred_handling(detection_result, output_image, timestamp_ms, tongue_model):
     # For each face detected
     for idx in range(len(detection_result.face_landmarks)):
-        g.face_landmarks = detection_result.face_landmarks
+        with g.data_lock:
+            g.face_landmarks = detection_result.face_landmarks
 
         # Block handling
         coverage_ratio = is_hand_in_face()
@@ -88,15 +170,18 @@ def face_pred_handling(detection_result, output_image, timestamp_ms, tongue_mode
         head_image_position_z = detection_result.face_landmarks[0][4].z
 
         if not coverage_ratio > g.config["Tracking"]["Face"]["face_block_threshold"]:
-            for i in range(len(detection_result.face_blendshapes[0])):
-                if g.config["Smoothing"]["enable"]:
-                    g.latest_data[i] = detection_result.face_blendshapes[0][i].score
-                else:
-                    g.data["BlendShapes"][i]["v"] = detection_result.face_blendshapes[0][i].score
+            with g.data_lock:
+                for i in range(len(detection_result.face_blendshapes[0])):
+                    if g.config["Smoothing"]["enable"]:
+                        g.latest_data[i] = detection_result.face_blendshapes[0][i].score
+                    else:
+                        g.data["BlendShapes"][i]["v"] = detection_result.face_blendshapes[0][i].score
+                g.face_version += 1
         # Eye with shifting
-        EyeYawLeft = (-g.data["BlendShapes"][15]["v"] + g.data["BlendShapes"][13]["v"] -g.data["BlendShapes"][14]["v"] + g.data["BlendShapes"][16]["v"])/2
+        with g.data_lock:
+            EyeYawLeft = (-g.data["BlendShapes"][15]["v"] + g.data["BlendShapes"][13]["v"] -g.data["BlendShapes"][14]["v"] + g.data["BlendShapes"][16]["v"])/2
+            EyePitchLeft = np.clip((g.data["BlendShapes"][11]["v"] - 0.5) + (g.data["BlendShapes"][12]["v"] - 0.5),-1,0.1)
         EyeYawRight = EyeYawLeft
-        EyePitchLeft = np.clip((g.data["BlendShapes"][11]["v"] - 0.5) + (g.data["BlendShapes"][12]["v"] - 0.5),-1,0.1)
         EyePitchRight=EyePitchLeft
 
         # Tongue detection
@@ -138,80 +223,19 @@ def face_pred_handling(detection_result, output_image, timestamp_ms, tongue_mode
         )
         head_rotation=np.array([rotation_yaw, rotation_pitch,rotation_roll])
 
-        # Update g.latest_data or data directly
-        if g.config["Smoothing"]["enable"]:
-            if not coverage_ratio > g.config["Tracking"]["Face"]["face_block_threshold"]:
-                # Head Blendshape
-                g.latest_data[53] = 0.0
-                g.latest_data[54] = 0.0
-                g.latest_data[55] = 0.0
-
-                # Eye with shifting
-                g.latest_data[56] = EyeYawLeft
-                g.latest_data[57] = EyePitchLeft
-                g.latest_data[58] = 0.0
-                g.latest_data[59] = EyeYawRight
-                g.latest_data[60] = EyePitchRight
-                g.latest_data[61] = 0.0
-
-                # Tongue
-                if g.config["Tracking"]["Tongue"]["enable"] and tongue_out is not None and tongue_x is not None and tongue_y is not None:
-                    g.latest_data[52] = tongue_out
-                    g.latest_data[62] = tongue_x
-                    g.latest_data[63] = tongue_y
-
-            if g.config["Tracking"]["Head"]["enable"]:
-                if not coverage_ratio > g.config["Tracking"]["Face"]["position_block_threshold"]:
-                    # Head Position
-                    g.latest_data[64] = head_position[0]
-                    g.latest_data[65] = head_position[1]
-                    g.latest_data[66] = head_position[2]
-
-                if not coverage_ratio > g.config["Tracking"]["Face"]["rotation_block_threshold"]:
-                    # Head Rotation
-                    g.latest_data[67] = head_rotation[0]
-                    g.latest_data[68] = head_rotation[1]
-                    g.latest_data[69] = head_rotation[2]
-            if not coverage_ratio > g.config["Tracking"]["Face"]["position_block_threshold"]:
-                g.latest_data[114] = head_image_position_x
-                g.latest_data[115] = head_image_position_y
-                g.latest_data[116] = head_image_position_z
-
-        else:
-            if not coverage_ratio > g.config["Tracking"]["Face"]["face_block_threshold"]:
-                # Head Blendshape
-                g.data["BlendShapes"][53]["v"] = 0.0
-                g.data["BlendShapes"][54]["v"] = 0.0
-                g.data["BlendShapes"][55]["v"] = 0.0
-
-                # Eye with shifting
-                g.data["BlendShapes"][56]["v"] = EyeYawLeft
-                g.data["BlendShapes"][57]["v"] = EyePitchLeft
-                g.data["BlendShapes"][58]["v"] = 0.0
-                g.data["BlendShapes"][59]["v"] = EyeYawRight
-                g.data["BlendShapes"][60]["v"] = EyePitchRight
-                g.data["BlendShapes"][61]["v"] = 0.0
-
-                # Tongue
-                if g.config["Tracking"]["Tongue"]["enable"] and tongue_out is not None and tongue_x is not None and tongue_y is not None:
-                    g.data["BlendShapes"][52]["v"] = tongue_out
-                    g.data["BlendShapes"][62]["v"] = tongue_x
-                    g.data["BlendShapes"][63]["v"] = tongue_y
-            if g.config["Tracking"]["Head"]["enable"]:
-                if not coverage_ratio > g.config["Tracking"]["Face"]["position_block_threshold"]:
-                    # Head Position
-                    g.data["Position"][0]["v"] = head_position[0]
-                    g.data["Position"][1]["v"] = head_position[1]
-                    g.data["Position"][2]["v"] = head_position[2]
-                if not coverage_ratio > g.config["Tracking"]["Face"]["rotation_block_threshold"]:
-                    # Head Rotation
-                    g.data["Rotation"][0]["v"] = head_rotation[0]
-                    g.data["Rotation"][1]["v"] = head_rotation[1]
-                    g.data["Rotation"][2]["v"] = head_rotation[2]
-            if not coverage_ratio > g.config["Tracking"]["Face"]["position_block_threshold"]:
-                g.data["HeadImagePosition"][0]["v"] = head_image_position_x
-                g.data["HeadImagePosition"][1]["v"] = head_image_position_y
-                g.data["HeadImagePosition"][2]["v"] = head_image_position_z
+        write_face_output(
+            coverage_ratio,
+            EyeYawLeft,
+            EyePitchLeft,
+            EyeYawRight,
+            EyePitchRight,
+            tongue_out,
+            tongue_x,
+            tongue_y,
+            head_position,
+            head_rotation,
+            (head_image_position_x, head_image_position_y, head_image_position_z),
+        )
 
 
 

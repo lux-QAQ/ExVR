@@ -4,97 +4,111 @@ import math
 from scipy.spatial.transform import Rotation as R
 
 def reset_eye():
-    for i in [9, 10]:
-        g.data["BlendShapes"][i]["e"] = True
-        g.data["BlendShapes"][i]["s"] = -g.data["BlendShapes"][i]["v"] + 0.2
-    for i in range(11, 23):
-        g.data["BlendShapes"][i]["e"] = True
-        g.data["BlendShapes"][i]["s"] = -g.data["BlendShapes"][i]["v"]
-    for i in range(56, 62):
-        g.data["BlendShapes"][i]["e"] = True
-        g.data["BlendShapes"][i]["s"] = -g.data["BlendShapes"][i]["v"]
+    with g.data_lock:
+        for i in [9, 10]:
+            g.data["BlendShapes"][i]["e"] = True
+            g.data["BlendShapes"][i]["s"] = -g.data["BlendShapes"][i]["v"] + 0.2
+        for i in range(11, 23):
+            g.data["BlendShapes"][i]["e"] = True
+            g.data["BlendShapes"][i]["s"] = -g.data["BlendShapes"][i]["v"]
+        for i in range(56, 62):
+            g.data["BlendShapes"][i]["e"] = True
+            g.data["BlendShapes"][i]["s"] = -g.data["BlendShapes"][i]["v"]
 
 
 def disable_eye_yaw():
-    for i in [57, 60]:
-        g.data["BlendShapes"][i]["e"] = False
+    with g.data_lock:
+        for i in [57, 60]:
+            g.data["BlendShapes"][i]["e"] = False
 
 
 def disable_eye():
-    for i in range(56, 62):
-        g.data["BlendShapes"][i]["e"] = False
+    with g.data_lock:
+        for i in range(56, 62):
+            g.data["BlendShapes"][i]["e"] = False
 
 
 def reset_head():
-    for i in range(0, 3):
-        g.data["Position"][i]["s"] = g.default_data["Position"][i]["s"]
-    for i in range(0, 3):
-        g.data["Rotation"][i]["s"] = -g.data["Rotation"][i]["v"]
+    with g.data_lock:
+        for i in range(0, 3):
+            g.data["Position"][i]["s"] = g.default_data["Position"][i]["s"]
+        for i in range(0, 3):
+            g.data["Rotation"][i]["s"] = -g.data["Rotation"][i]["v"]
     g.position_movement=[0,0,0]
 
 def up():
-    g.data["Position"][2]["s"] += 5
+    with g.data_lock:
+        g.data["Position"][2]["s"] += 5
 
 
 def down():
-    g.data["Position"][2]["s"] -= 5
+    with g.data_lock:
+        g.data["Position"][2]["s"] -= 5
 
 stand_flag=True
 squat_flag=False
 prone_flag=False
 def squat():
     global stand_flag,squat_flag,prone_flag
-    if stand_flag or prone_flag:
-        g.data["Position"][2]["s"]=-20+g.data["Position"][2]["v"]
-        stand_flag=False
-        squat_flag=True
-        prone_flag=False
-    else:
-        g.data["Position"][2]["s"]=g.default_data["Position"][2]["s"]
-        stand_flag=True
-        squat_flag=False
-        prone_flag=False
+    with g.data_lock:
+        if stand_flag or prone_flag:
+            g.data["Position"][2]["s"]=-20+g.data["Position"][2]["v"]
+            stand_flag=False
+            squat_flag=True
+            prone_flag=False
+        else:
+            g.data["Position"][2]["s"]=g.default_data["Position"][2]["s"]
+            stand_flag=True
+            squat_flag=False
+            prone_flag=False
 def prone():
     global stand_flag,squat_flag,prone_flag
-    if stand_flag or squat_flag:
-        g.data["Position"][2]["s"] = -70 + g.data["Position"][2]["v"]
-        stand_flag = False
-        squat_flag=False
-        prone_flag=True
-    else:
-        g.data["Position"][2]["s"] = g.default_data["Position"][2]["s"]
-        stand_flag=True
-        squat_flag=False
-        prone_flag=False
+    with g.data_lock:
+        if stand_flag or squat_flag:
+            g.data["Position"][2]["s"] = -70 + g.data["Position"][2]["v"]
+            stand_flag = False
+            squat_flag=False
+            prone_flag=True
+        else:
+            g.data["Position"][2]["s"] = g.default_data["Position"][2]["s"]
+            stand_flag=True
+            squat_flag=False
+            prone_flag=False
 
 def left():
-    g.data["Position"][0]["s"]-=5
+    with g.data_lock:
+        g.data["Position"][0]["s"]-=5
 
 def right():
-    g.data["Position"][0]["s"]+=5
+    with g.data_lock:
+        g.data["Position"][0]["s"]+=5
 
 def head_pitch(flag=True,value=5):
-    temp_0=g.data["Rotation"][1]["s"]
-    if flag:
-        temp_0 += value
-    else:
-        temp_0 -= value
-    g.data["Rotation"][1]["s"] = temp_0 % 360
+    with g.data_lock:
+        temp_0=g.data["Rotation"][1]["s"]
+        if flag:
+            temp_0 += value
+        else:
+            temp_0 -= value
+        g.data["Rotation"][1]["s"] = temp_0 % 360
 
 
 def head_yaw(flag=True,value=5):
-    temp_0 = g.data["Rotation"][0]["s"]
-    if flag:
-        temp_0 += value
-    else:
-        temp_0 -= value
-    g.data["Rotation"][0]["s"] = temp_0 % 360
+    with g.data_lock:
+        temp_0 = g.data["Rotation"][0]["s"]
+        if flag:
+            temp_0 += value
+        else:
+            temp_0 -= value
+        g.data["Rotation"][0]["s"] = temp_0 % 360
 
 def set_head_pitch(value):
-    g.data["Rotation"][1]["s"] = value % 360
+    with g.data_lock:
+        g.data["Rotation"][1]["s"] = value % 360
 
 def set_head_yaw(value):
-    g.data["Rotation"][0]["s"] = value % 360
+    with g.data_lock:
+        g.data["Rotation"][0]["s"] = value % 360
 
 grab_status = {True: False, False: False}
 def grab(value, index):
@@ -111,10 +125,11 @@ def trigger_press(value, index):
     global controller_enablement_timer
     if (not g.config["Tracking"]["LeftController"]["enable"] and value) or (
             not g.config["Tracking"]["RightController"]["enable"] and not value):
-        if value:
-            g.controller.left_hand.force_enable = True
-        else:
-            g.controller.right_hand.force_enable = True
+        with g.data_lock:
+            if value:
+                g.controller.left_hand.force_enable = True
+            else:
+                g.controller.right_hand.force_enable = True
     if controller_enablement_timer[value] is not None:
         controller_enablement_timer[value].cancel()
         controller_enablement_timer[value] = None
@@ -125,10 +140,11 @@ def trigger_release(value, index):
     def hand_disablement(value):
         if (not g.config["Tracking"]["LeftController"]["enable"] and value) or (
                 not g.config["Tracking"]["RightController"]["enable"] and not value):
-            if value:
-                g.controller.left_hand.force_enable = False
-            else:
-                g.controller.right_hand.force_enable = False
+            with g.data_lock:
+                if value:
+                    g.controller.left_hand.force_enable = False
+                else:
+                    g.controller.right_hand.force_enable = False
     if (not g.config["Tracking"]["LeftController"]["enable"] and value) or (
             not g.config["Tracking"]["RightController"]["enable"] and not value):
         if controller_enablement_timer[value] is None:
@@ -187,31 +203,33 @@ def joystick_middle_delay(value, index):
 fingers_enbale_status = {True: False, False: False}
 def enable_fingers(value=None):
     global fingers_enbale_status
-    finger_side = "LeftHandFinger" if value else "RightHandFinger"
-    for d in g.data[finger_side]:
-        d["e"] = fingers_enbale_status[value]
-    finger_side = "LeftControllerFinger" if value else "RightControllerFinger"
-    for d in g.data[finger_side]:
-        d["e"] = fingers_enbale_status[value]
+    with g.data_lock:
+        finger_side = "LeftHandFinger" if value else "RightHandFinger"
+        for d in g.data[finger_side]:
+            d["e"] = fingers_enbale_status[value]
+        finger_side = "LeftControllerFinger" if value else "RightControllerFinger"
+        for d in g.data[finger_side]:
+            d["e"] = fingers_enbale_status[value]
     fingers_enbale_status[value] = not fingers_enbale_status[value]
 
 
 def set_finger(value=None, index=None):
-    finger_side = "LeftHandFinger" if value else "RightHandFinger"
-    for d in g.data[finger_side]:
-        d["e"] = False
-    if g.default_data[finger_side][index]["v"] != 0.0:
-        g.default_data[finger_side][index]["v"] = 0.0
-    else:
-        g.default_data[finger_side][index]["v"] = 1.0
+    with g.data_lock:
+        finger_side = "LeftHandFinger" if value else "RightHandFinger"
+        for d in g.data[finger_side]:
+            d["e"] = False
+        if g.default_data[finger_side][index]["v"] != 0.0:
+            g.default_data[finger_side][index]["v"] = 0.0
+        else:
+            g.default_data[finger_side][index]["v"] = 1.0
 
-    finger_side = "LeftControllerFinger" if value else "RightControllerFinger"
-    for d in g.data[finger_side]:
-        d["e"] = False
-    if g.default_data[finger_side][index]["v"] != 0.0:
-        g.default_data[finger_side][index]["v"] = 0.0
-    else:
-        g.default_data[finger_side][index]["v"] = 1.0
+        finger_side = "LeftControllerFinger" if value else "RightControllerFinger"
+        for d in g.data[finger_side]:
+            d["e"] = False
+        if g.default_data[finger_side][index]["v"] != 0.0:
+            g.default_data[finger_side][index]["v"] = 0.0
+        else:
+            g.default_data[finger_side][index]["v"] = 1.0
 
 
 def set_fingers(index_str=None): # five set_finger！
@@ -222,36 +240,37 @@ def set_fingers(index_str=None): # five set_finger！
     else:
         return False
     handlist = [float(i) for i in index_str.split("_")[2:]]
-    for d in g.data[finger_side]:
-        d["e"] = False
-    for idx, value in enumerate(handlist, start=1):  
-        if 0 <= idx - 1 < len(g.default_data[finger_side]):  
-            g.default_data[finger_side][idx - 1]["v"] = value
+    with g.data_lock:
+        for d in g.data[finger_side]:
+            d["e"] = False
+        for idx, value in enumerate(handlist, start=1):  
+            if 0 <= idx - 1 < len(g.default_data[finger_side]):  
+                g.default_data[finger_side][idx - 1]["v"] = value
 
-    if "left_fingers" in index_str:
-        finger_side = "LeftControllerFinger"
-    elif "right_fingers" in index_str:
-        finger_side = "RightControllerFinger"
-    else:
-        return False
-    handlist = [float(i) for i in index_str.split("_")[2:]]
-    for d in g.data[finger_side]:
-        d["e"] = False
-    for idx, value in enumerate(handlist, start=1):
-        if 0 <= idx - 1 < len(g.default_data[finger_side]):
-            g.default_data[finger_side][idx - 1]["v"] = value
-            # print(g.default_data[finger_side])
+        if "left_fingers" in index_str:
+            finger_side = "LeftControllerFinger"
+        elif "right_fingers" in index_str:
+            finger_side = "RightControllerFinger"
+        else:
+            return False
+        for d in g.data[finger_side]:
+            d["e"] = False
+        for idx, value in enumerate(handlist, start=1):
+            if 0 <= idx - 1 < len(g.default_data[finger_side]):
+                g.default_data[finger_side][idx - 1]["v"] = value
+                # print(g.default_data[finger_side])
 
 
 def enable_hand():
     g.config["Tracking"]["Hand"]["enable"] = not g.config["Tracking"]["Hand"]["enable"]
     if not g.config["Tracking"]["Hand"]["enable"]:
-        g.controller.left_hand.position = (-0.1, -0.4, -0.2)
-        g.controller.left_hand.rotation = (0.0, 0.0, 0.0, 1.0)
-        g.controller.left_hand.finger = (0.0, 0.0, 0.0, 0.0, 0.0)
-        g.controller.right_hand.position = (0.1, -0.4, -0.2)
-        g.controller.right_hand.rotation = (0.0, 0.0, 0.0, 1.0)
-        g.controller.right_hand.finger = (0.0, 0.0, 0.0, 0.0, 0.0)
+        with g.data_lock:
+            g.controller.left_hand.position = (-0.1, -0.4, -0.2)
+            g.controller.left_hand.rotation = (0.0, 0.0, 0.0, 1.0)
+            g.controller.left_hand.finger = (0.0, 0.0, 0.0, 0.0, 0.0)
+            g.controller.right_hand.position = (0.1, -0.4, -0.2)
+            g.controller.right_hand.rotation = (0.0, 0.0, 0.0, 1.0)
+            g.controller.right_hand.finger = (0.0, 0.0, 0.0, 0.0, 0.0)
         g.controller.update()
 
 
@@ -263,9 +282,10 @@ def reset_hand(value=None):
 
     def update_z_shifting():
         global hand_reset_timer
-        g.config["Tracking"]["Hand"]["z_shifting"] -= (
-            g.data[hand_side][2]["v"] / g.config["Tracking"]["Hand"]["z_scalar"]
-        )
+        with g.data_lock:
+            g.config["Tracking"]["Hand"]["z_shifting"] -= (
+                g.data[hand_side][2]["v"] / g.config["Tracking"]["Hand"]["z_scalar"]
+            )
         g.config["Tracking"]["Hand"]["only_front"] = original_state
         if hand_reset_timer is not None:
             hand_reset_timer.cancel()
@@ -295,11 +315,12 @@ def set_tongue():
         tongue_status = 1.0
     else:
         tongue_status = 0.0
-    g.latest_data[52] = tongue_status
-    g.latest_data[62] = 0.0
-    g.latest_data[63] = 0.0
-    g.data["BlendShapes"][52]["v"] = tongue_status
-    g.data["BlendShapes"][62]["v"] = 0.0
-    g.data["BlendShapes"][63]["v"] = 0.0
+    with g.data_lock:
+        g.latest_data[52] = tongue_status
+        g.latest_data[62] = 0.0
+        g.latest_data[63] = 0.0
+        g.data["BlendShapes"][52]["v"] = tongue_status
+        g.data["BlendShapes"][62]["v"] = 0.0
+        g.data["BlendShapes"][63]["v"] = 0.0
 
     

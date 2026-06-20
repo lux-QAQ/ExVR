@@ -17,24 +17,26 @@ def pose_pred_handling(detection_result):
             left_hand_position[1] *= g.config["Tracking"]["Hand"]["y_scalar"]
             left_hand_position[1] += g.config["Tracking"]["Pose"]["shift_l_y"]
 
-            if g.config["Smoothing"]["enable"]:
-                g.latest_data[70] = left_hand_position[0]
-                g.latest_data[71] = left_hand_position[1]
-            else:
-                g.data["LeftHandPosition"][0]["v"] = left_hand_position[0]
-                g.data["LeftHandPosition"][1]["v"] = left_hand_position[1]
+            with g.data_lock:
+                if g.config["Smoothing"]["enable"]:
+                    g.latest_data[70] = left_hand_position[0]
+                    g.latest_data[71] = left_hand_position[1]
+                else:
+                    g.data["LeftHandPosition"][0]["v"] = left_hand_position[0]
+                    g.data["LeftHandPosition"][1]["v"] = left_hand_position[1]
 
         if scores[0][10] > g.config["Model"]["Pose"]["min_pose_detection_confidence"] and g.controller.right_hand.enable and g.controller.right_hand.change_flag:
             right_hand_position = keypoints[0][0] - keypoints[0][10]
             right_hand_position[0] *= g.config["Tracking"]["Hand"]["x_scalar"]
             right_hand_position[1] *= g.config["Tracking"]["Hand"]["y_scalar"]
             right_hand_position[1] += g.config["Tracking"]["Pose"]["shift_r_y"]
-            if g.config["Smoothing"]["enable"]:
-                g.latest_data[76] = right_hand_position[0]
-                g.latest_data[77] = right_hand_position[1]
-            else:
-                g.data["RightHandPosition"][0]["v"] = right_hand_position[0]
-                g.data["RightHandPosition"][1]["v"] = right_hand_position[1]
+            with g.data_lock:
+                if g.config["Smoothing"]["enable"]:
+                    g.latest_data[76] = right_hand_position[0]
+                    g.latest_data[77] = right_hand_position[1]
+                else:
+                    g.data["RightHandPosition"][0]["v"] = right_hand_position[0]
+                    g.data["RightHandPosition"][1]["v"] = right_hand_position[1]
 
 
 def draw_pose_landmarks(rgb_image):
@@ -59,7 +61,11 @@ def draw_pose_landmarks(rgb_image):
 
 class PoseDetector:
     def __init__(self, model_path="your_model.onnx", provider="DmlExecutionProvider"):
-        self.session = ort.InferenceSession(model_path, providers=[provider])
+        available_providers = ort.get_available_providers()
+        providers = [provider] if provider in available_providers else []
+        if "CPUExecutionProvider" not in providers:
+            providers.append("CPUExecutionProvider")
+        self.session = ort.InferenceSession(model_path, providers=providers)
         h, w = self.session.get_inputs()[0].shape[2:]
         self.input_size = (w, h)
 

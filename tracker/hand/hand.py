@@ -7,10 +7,11 @@ from scipy.spatial.transform import Rotation as R
 from copy import deepcopy
 import utils.globals as g
 import joblib
+import queue
+import threading
 from sklearn.linear_model import LinearRegression
 from sklearn.preprocessing import PolynomialFeatures
 # from collections import deque
-# import threading, queue
 
 def draw_hand_landmarks(rgb_image):
     MARGIN = 10  # pixels
@@ -102,6 +103,70 @@ def finger_handling(hand_pose):
 
     return finger_curl
 
+pinch_states = {
+    "Left": {"distance": None, "active": False, "on_count": 0, "off_count": 0},
+    "Right": {"distance": None, "active": False, "on_count": 0, "off_count": 0},
+}
+pinch_trigger_sent = {"Left": None, "Right": None}
+
+def _hand_cfg(name, default):
+    return g.config["Tracking"]["Hand"].get(name, default)
+
+def _normalized_tip_distance(points):
+    thumb_tip = points[4]
+    index_tip = points[8]
+    palm_size = np.linalg.norm(points[5] - points[17])
+    if palm_size < 1e-6:
+        palm_size = np.linalg.norm(points[0] - points[9])
+    if palm_size < 1e-6:
+        return None
+    return float(np.linalg.norm(thumb_tip - index_tip) / palm_size)
+
+def update_pinch_state(hand_name, hand_pose, image_hand_pose):
+    state = pinch_states[hand_name]
+    distance = _normalized_tip_distance(hand_pose)
+    if distance is None or not np.isfinite(distance):
+        distance = _normalized_tip_distance(image_hand_pose)
+    if distance is None or not np.isfinite(distance):
+        return state["active"]
+
+    alpha = float(_hand_cfg("pinch_smoothing_alpha", 0.5))
+    alpha = min(max(alpha, 0.0), 1.0)
+    if state["distance"] is None:
+        smoothed = distance
+    else:
+        smoothed = alpha * distance + (1.0 - alpha) * state["distance"]
+    state["distance"] = smoothed
+
+    on_threshold = float(_hand_cfg("pinch_on_threshold", 0.3))
+    off_threshold = float(_hand_cfg("pinch_off_threshold", 0.42))
+    confirm_frames = int(_hand_cfg("pinch_confirm_frames", 2))
+    release_frames = int(_hand_cfg("pinch_release_frames", 2))
+
+    if state["active"]:
+        if smoothed > off_threshold:
+            state["off_count"] += 1
+            if state["off_count"] >= release_frames:
+                state["active"] = False
+                state["on_count"] = 0
+        else:
+            state["off_count"] = 0
+    else:
+        if smoothed < on_threshold:
+            state["on_count"] += 1
+            if state["on_count"] >= confirm_frames:
+                state["active"] = True
+                state["off_count"] = 0
+        else:
+            state["on_count"] = 0
+    return state["active"]
+
+def send_pinch_trigger(hand_name, pinch_active):
+    if pinch_trigger_sent[hand_name] == pinch_active:
+        return
+    pinch_trigger_sent[hand_name] = pinch_active
+    g.controller.send_trigger(hand_name == "Left", 0, 1.0 if pinch_active else 0.0)
+
 def compute_bounding_size(reference_kp):
     xs = [kp.x for kp in reference_kp]
     ys = [kp.y for kp in reference_kp]
@@ -162,11 +227,74 @@ def hand_is_changed(key, hand_name, hand_landmarks, change_points, change_thresh
 hand_detection_counts = {"Left":0,"Right":0}
 finger_action_threshold = {"Left":0,"Right":0}
 prev_distance_scalar = None
+
+def write_hand_output(hand_name, wrist_rot, hand_position, fingers, rotation_changed, position_changed):
+    is_left = hand_name == "Left"
+    rot_indices = (73, 74, 75) if is_left else (79, 80, 81)
+    pos_indices = (70, 71, 72) if is_left else (76, 77, 78)
+    finger_indices = (82, 83, 84, 85, 86) if is_left else (87, 88, 89, 90, 91)
+    data_prefix = "LeftHand" if is_left else "RightHand"
+
+    with g.data_lock:
+        if g.config["Smoothing"]["enable"]:
+            if rotation_changed:
+                for offset, value in zip(rot_indices, wrist_rot):
+                    g.latest_data[offset] = value
+            if position_changed:
+                if not g.config["Tracking"]["Pose"]["enable"]:
+                    g.latest_data[pos_indices[0]] = hand_position[0]
+                    g.latest_data[pos_indices[1]] = hand_position[1]
+                g.latest_data[pos_indices[2]] = hand_position[2]
+            for offset, value in zip(finger_indices, fingers):
+                g.latest_data[offset] = value
+        else:
+            if rotation_changed:
+                for idx, value in enumerate(wrist_rot):
+                    g.data[f"{data_prefix}Rotation"][idx]["v"] = value
+            if position_changed:
+                if not g.config["Tracking"]["Pose"]["enable"]:
+                    g.data[f"{data_prefix}Position"][0]["v"] = hand_position[0]
+                    g.data[f"{data_prefix}Position"][1]["v"] = hand_position[1]
+                g.data[f"{data_prefix}Position"][2]["v"] = hand_position[2]
+            for idx, value in enumerate(fingers):
+                g.data[f"{data_prefix}Finger"][idx]["v"] = value
+
+        if is_left:
+            g.controller.left_hand.enable = True
+        else:
+            g.controller.right_hand.enable = True
+
+def reset_hand_output(hand_name):
+    is_left = hand_name == "Left"
+    rot_indices = (73, 74, 75) if is_left else (79, 80, 81)
+    pos_indices = (70, 71, 72) if is_left else (76, 77, 78)
+    finger_indices = (82, 83, 84, 85, 86) if is_left else (87, 88, 89, 90, 91)
+    data_prefix = "LeftHand" if is_left else "RightHand"
+
+    with g.data_lock:
+        if g.config["Smoothing"]["enable"]:
+            for offset, default in zip(rot_indices, g.default_data[f"{data_prefix}Rotation"]):
+                g.latest_data[offset] = default["v"]
+            for offset, default in zip(pos_indices, g.default_data[f"{data_prefix}Position"]):
+                g.latest_data[offset] = default["v"]
+            for offset, default in zip(finger_indices, g.default_data[f"{data_prefix}Finger"]):
+                g.latest_data[offset] = default["v"]
+        else:
+            g.data[f"{data_prefix}Position"] = deepcopy(g.default_data[f"{data_prefix}Position"])
+            g.data[f"{data_prefix}Rotation"] = deepcopy(g.default_data[f"{data_prefix}Rotation"])
+            g.data[f"{data_prefix}Finger"] = deepcopy(g.default_data[f"{data_prefix}Finger"])
+
+        if is_left:
+            g.controller.left_hand.enable = False
+        else:
+            g.controller.right_hand.enable = False
+
 def hand_pred_handling(detection_result):
     global hand_detection_counts, finger_action_threshold,prev_distance_scalar
 
-    g.hand_landmarks = detection_result.multi_hand_landmarks
-    g.handedness = detection_result.multi_handedness
+    with g.data_lock:
+        g.hand_landmarks = detection_result.multi_hand_landmarks
+        g.handedness = detection_result.multi_handedness
 
     hand_detection_counts["Left"] -= 1
     if hand_detection_counts["Left"] < 0:
@@ -223,8 +351,13 @@ def hand_pred_handling(detection_result):
             image_hand_pose = get_hand_pose(image_landmarks, False)
             # hand_position = [g.data["HeadImagePosition"][0]["v"], g.data["HeadImagePosition"][1]["v"],
             #                  g.data["HeadImagePosition"][2]["v"]] - image_hand_pose[2]
-            hand_position = [g.data["HeadImagePosition"][0]["v"], g.data["HeadImagePosition"][1]["v"],
-                             g.data["HeadImagePosition"][2]["v"]] - image_hand_pose[9]
+            with g.data_lock:
+                head_image_position = [
+                    g.data["HeadImagePosition"][0]["v"],
+                    g.data["HeadImagePosition"][1]["v"],
+                    g.data["HeadImagePosition"][2]["v"],
+                ]
+            hand_position = np.asarray(head_image_position) - image_hand_pose[9]
             hand_position[:2] *= [g.config["Tracking"]["Hand"]["x_scalar"], g.config["Tracking"]["Hand"]["y_scalar"]]
             # hand_distance_temp=np.linalg.norm(np.array(image_hand_pose[1][:2]) - np.array(image_hand_pose[2][:2]))
             # import keyboard
@@ -245,7 +378,8 @@ def hand_pred_handling(detection_result):
             pred_distance = g.hand_regression_model.predict(data_transformed)
             hand_distance_temp=pred_distance[0]
 
-            rounded_value = np.round(g.data["HeadImagePosition"][2]["v"], 2)
+            with g.data_lock:
+                rounded_value = np.round(g.data["HeadImagePosition"][2]["v"], 2)
             clipped_value = np.clip(rounded_value, None, -1e-8)
             distance_scalar = clipped_value
 
@@ -261,10 +395,11 @@ def hand_pred_handling(detection_result):
             hand_position[2] = hand_distance
 
             position_change_flag,_,swap_flag = hand_is_changed("position",hand_name,hand_landmarks,g.config["Tracking"]["Hand"]["position_change_points"],g.config["Tracking"]["Hand"]["position_change_threshold"])
-            if hand_name=="Left":
-                g.controller.left_hand.change_flag=position_change_flag
-            elif hand_name=="Right":
-                g.controller.right_hand.change_flag=position_change_flag
+            with g.data_lock:
+                if hand_name=="Left":
+                    g.controller.left_hand.change_flag=position_change_flag
+                elif hand_name=="Right":
+                    g.controller.right_hand.change_flag=position_change_flag
 
             rotation_change_flag,_,_ = hand_is_changed("rotation",hand_name,hand_landmarks,g.config["Tracking"]["Hand"]["rotation_change_points"],g.config["Tracking"]["Hand"]["rotation_change_threshold"])
             if not g.config["Tracking"]["Pose"]["enable"]:
@@ -279,14 +414,23 @@ def hand_pred_handling(detection_result):
 
             wrist_matrix = np.vstack((x, y, z)).T
             wrist_rot = R.from_matrix(wrist_matrix).as_euler("xyz", degrees=True)
+            pinch_active = False
+            if _hand_cfg("pinch_enable", True):
+                pinch_active = update_pinch_state(hand_name, hand_pose, image_hand_pose)
             if g.config["Tracking"]["Finger"]["enable"]:
                 finger_curl=finger_handling(hand_pose)
                 finger_0, finger_1, finger_2, finger_3, finger_4 = finger_curl["thumb"],finger_curl["index"],finger_curl["middle"],finger_curl["ring"],finger_curl["pinky"]
                 if g.config["Tracking"]["Hand"]["enable_finger_action"]:
-                    if finger_1 < g.config["Tracking"]["Hand"]["trigger_threshold"]:
-                        g.controller.send_trigger(True if hand_name=="Left" else False, 0, 1)
+                    if _hand_cfg("pinch_use_trigger", True) and _hand_cfg("pinch_enable", True):
+                        send_pinch_trigger(hand_name, pinch_active)
                     else:
-                        g.controller.send_trigger(True if hand_name=="Left" else False, 0, 0)
+                        if finger_1 < g.config["Tracking"]["Hand"]["trigger_threshold"]:
+                            g.controller.send_trigger(True if hand_name=="Left" else False, 0, 1)
+                        else:
+                            g.controller.send_trigger(True if hand_name=="Left" else False, 0, 0)
+                    if pinch_active and _hand_cfg("pinch_apply_to_fingers", False):
+                        finger_0 = min(finger_0, 0.2)
+                        finger_1 = min(finger_1, 0.2)
                     if finger_1>0.3 and finger_3>0.3 and finger_4 >0.5 and finger_0<0.7 and finger_2<0.4:
                         finger_action_threshold[hand_name] = g.config["Tracking"]["Hand"]["finger_action_threshold"]
                     else:
@@ -301,120 +445,28 @@ def hand_pred_handling(detection_result):
             else:
                 finger_0, finger_1, finger_2, finger_3, finger_4 = 1.0, 1.0, 1.0, 1.0, 1.0
 
-            if hand_name == "Left":
-                if g.config["Smoothing"]["enable"]:
-                    if rotation_change_flag:
-                        g.latest_data[73] = wrist_rot[0]
-                        g.latest_data[74] = wrist_rot[1]
-                        g.latest_data[75] = wrist_rot[2]
-                    if position_change_flag:
-                        if not g.config["Tracking"]["Pose"]["enable"]:
-                            g.latest_data[70] = hand_position[0]
-                            g.latest_data[71] = hand_position[1]
-                        g.latest_data[72] = hand_position[2]
-
-                    g.latest_data[82] = finger_0
-                    g.latest_data[83] = finger_1
-                    g.latest_data[84] = finger_2
-                    g.latest_data[85] = finger_3
-                    g.latest_data[86] = finger_4
-                else:
-                    if rotation_change_flag:
-                        g.data["LeftHandRotation"][0]["v"] = wrist_rot[0]
-                        g.data["LeftHandRotation"][1]["v"] = wrist_rot[1]
-                        g.data["LeftHandRotation"][2]["v"] = wrist_rot[2]
-                    if position_change_flag:
-                        if not g.config["Tracking"]["Pose"]["enable"]:
-                            g.data["LeftHandPosition"][0]["v"] = hand_position[0]
-                            g.data["LeftHandPosition"][1]["v"] = hand_position[1]
-                        g.data["LeftHandPosition"][2]["v"] = hand_position[2]
-
-                    g.data["LeftHandFinger"][0]["v"] = finger_0
-                    g.data["LeftHandFinger"][1]["v"] = finger_1
-                    g.data["LeftHandFinger"][2]["v"] = finger_2
-                    g.data["LeftHandFinger"][3]["v"] = finger_3
-                    g.data["LeftHandFinger"][4]["v"] = finger_4
-                g.controller.left_hand.enable = True
-            else:
-                if g.config["Smoothing"]["enable"]:
-                    if rotation_change_flag:
-                        g.latest_data[79] = wrist_rot[0]
-                        g.latest_data[80] = wrist_rot[1]
-                        g.latest_data[81] = wrist_rot[2]
-                    if position_change_flag:
-                        if not g.config["Tracking"]["Pose"]["enable"]:
-                            g.latest_data[76] = hand_position[0]
-                            g.latest_data[77] = hand_position[1]
-                        g.latest_data[78] = hand_position[2]
-
-                    g.latest_data[87] = finger_0
-                    g.latest_data[88] = finger_1
-                    g.latest_data[89] = finger_2
-                    g.latest_data[90] = finger_3
-                    g.latest_data[91] = finger_4
-                else:
-                    if rotation_change_flag:
-                        g.data["RightHandRotation"][0]["v"] = wrist_rot[0]
-                        g.data["RightHandRotation"][1]["v"] = wrist_rot[1]
-                        g.data["RightHandRotation"][2]["v"] = wrist_rot[2]
-                    if position_change_flag:
-                        if not g.config["Tracking"]["Pose"]["enable"]:
-                            g.data["RightHandPosition"][0]["v"] = hand_position[0]
-                            g.data["RightHandPosition"][1]["v"] = hand_position[1]
-                        g.data["RightHandPosition"][2]["v"] = hand_position[2]
-
-                    g.data["RightHandFinger"][0]["v"] = finger_0
-                    g.data["RightHandFinger"][1]["v"] = finger_1
-                    g.data["RightHandFinger"][2]["v"] = finger_2
-                    g.data["RightHandFinger"][3]["v"] = finger_3
-                    g.data["RightHandFinger"][4]["v"] = finger_4
-                g.controller.right_hand.enable = True
+            write_hand_output(
+                hand_name,
+                wrist_rot,
+                hand_position,
+                (finger_0, finger_1, finger_2, finger_3, finger_4),
+                rotation_change_flag,
+                position_change_flag,
+            )
 
     if hand_detection_counts["Left"] <= g.config["Tracking"]["Hand"]["hand_detection_lower_threshold"] and \
             g.config["Tracking"]["Hand"]["enable_hand_auto_reset"] and not g.config["Tracking"]["LeftController"][
         "enable"]:
-        if g.config["Smoothing"]["enable"]:
-            g.latest_data[73] = g.default_data["LeftHandRotation"][0]["v"]
-            g.latest_data[74] = g.default_data["LeftHandRotation"][1]["v"]
-            g.latest_data[75] = g.default_data["LeftHandRotation"][2]["v"]
-
-            g.latest_data[70] = g.default_data["LeftHandPosition"][0]["v"]
-            g.latest_data[71] = g.default_data["LeftHandPosition"][1]["v"]
-            g.latest_data[72] = g.default_data["LeftHandPosition"][2]["v"]
-
-            g.latest_data[82] = g.default_data["LeftHandFinger"][0]["v"]
-            g.latest_data[83] = g.default_data["LeftHandFinger"][1]["v"]
-            g.latest_data[84] = g.default_data["LeftHandFinger"][2]["v"]
-            g.latest_data[85] = g.default_data["LeftHandFinger"][3]["v"]
-            g.latest_data[86] = g.default_data["LeftHandFinger"][4]["v"]
-        else:
-            g.data["LeftHandPosition"] = deepcopy(g.default_data["LeftHandPosition"])
-            g.data["LeftHandRotation"] = deepcopy(g.default_data["LeftHandRotation"])
-            g.data["LeftHandFinger"] = deepcopy(g.default_data["LeftHandFinger"])
-        g.controller.left_hand.enable = False
+        reset_hand_output("Left")
+        pinch_states["Left"].update({"distance": None, "active": False, "on_count": 0, "off_count": 0})
+        pinch_trigger_sent["Left"] = None
 
 
     if hand_detection_counts["Right"] <= g.config["Tracking"]["Hand"]["hand_detection_lower_threshold"] and \
             g.config["Tracking"]["Hand"]["enable_hand_auto_reset"] and not g.config["Tracking"]["RightController"]["enable"]:
-        if g.config["Smoothing"]["enable"]:
-            g.latest_data[79] = g.default_data["RightHandRotation"][0]["v"]
-            g.latest_data[80] = g.default_data["RightHandRotation"][1]["v"]
-            g.latest_data[81] = g.default_data["RightHandRotation"][2]["v"]
-
-            g.latest_data[76] = g.default_data["RightHandPosition"][0]["v"]
-            g.latest_data[77] = g.default_data["RightHandPosition"][1]["v"]
-            g.latest_data[78] = g.default_data["RightHandPosition"][2]["v"]
-
-            g.latest_data[87] = g.default_data["RightHandFinger"][0]["v"]
-            g.latest_data[88] = g.default_data["RightHandFinger"][1]["v"]
-            g.latest_data[89] = g.default_data["RightHandFinger"][2]["v"]
-            g.latest_data[90] = g.default_data["RightHandFinger"][3]["v"]
-            g.latest_data[91] = g.default_data["RightHandFinger"][4]["v"]
-        else:
-            g.data["RightHandPosition"] = deepcopy(g.default_data["RightHandPosition"])
-            g.data["RightHandRotation"] = deepcopy(g.default_data["RightHandRotation"])
-            g.data["RightHandFinger"] = deepcopy(g.default_data["RightHandFinger"])
-        g.controller.right_hand.enable = False
+        reset_hand_output("Right")
+        pinch_states["Right"].update({"distance": None, "active": False, "on_count": 0, "off_count": 0})
+        pinch_trigger_sent["Right"] = None
 
 # class HandDetector:
 
@@ -467,13 +519,80 @@ def hand_pred_handling(detection_result):
 #
 #             hand_pred_handling(result)
 
+class HandDetector:
+    def __init__(self):
+        mp_hands = mp.solutions.hands
+        self._closed = False
+        self._close_lock = threading.RLock()
+        self.hands = mp_hands.Hands(
+            model_complexity=g.config["Model"]["Hand"]["model_complexity"],
+            max_num_hands=2,
+            min_detection_confidence=g.config["Model"]["Hand"]["min_hand_detection_confidence"],
+            min_tracking_confidence=g.config["Model"]["Hand"]["min_tracking_confidence"]
+        )
+        self._frame_queue = queue.Queue(maxsize=1)
+        self._stop_event = threading.Event()
+        self._worker = threading.Thread(target=self._worker_loop, daemon=True, name="HandWorker")
+        self._worker.start()
+
+    def detect_async(self, image_rgb: np.ndarray) -> None:
+        if self._stop_event.is_set():
+            return
+        if self._frame_queue.full():
+            try:
+                self._frame_queue.get_nowait()
+            except queue.Empty:
+                pass
+        try:
+            self._frame_queue.put_nowait(image_rgb)
+        except queue.Full:
+            pass
+
+    def process(self, image_rgb: np.ndarray):
+        with self._close_lock:
+            if self._closed or self.hands is None:
+                return None
+            return self.hands.process(image_rgb)
+
+    def close(self):
+        with self._close_lock:
+            if self._closed:
+                return
+            self._closed = True
+            if not self._stop_event.is_set():
+                self._stop_event.set()
+        if self._worker.is_alive():
+            self._worker.join(timeout=2.0)
+        with self._close_lock:
+            hands = getattr(self, "hands", None)
+            self.hands = None
+            if hands is not None:
+                try:
+                    hands.close()
+                except ValueError:
+                    pass
+
+    def __del__(self):
+        try:
+            self.close()
+        except Exception:
+            pass
+
+    def _worker_loop(self):
+        while not self._stop_event.is_set():
+            try:
+                frame_rgb = self._frame_queue.get(timeout=0.05)
+            except queue.Empty:
+                continue
+            with self._close_lock:
+                hands = self.hands
+                if self._closed or hands is None:
+                    continue
+                result = hands.process(frame_rgb)
+            hand_pred_handling(result)
+
 def initialize_hand():
-    mp_hands = mp.solutions.hands
-    return mp_hands.Hands(model_complexity=g.config["Model"]["Hand"]["model_complexity"], max_num_hands=2,
-                          min_detection_confidence=g.config["Model"]["Hand"]["min_hand_detection_confidence"],
-                          min_tracking_confidence=g.config["Model"]["Hand"]["min_tracking_confidence"])
-# def initialize_hand():
-#     return HandDetector()
+    return HandDetector()
 
 def initialize_hand_depth():
     feature_model = joblib.load('./models/hand_feature_model.pkl')
