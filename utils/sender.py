@@ -7,6 +7,7 @@ import utils.globals as g
 from scipy.spatial.transform import Rotation as R
 import numpy as np
 from utils.actions import set_head_yaw, set_head_pitch
+from utils.hand_sender import TrackerTransform
 
 def copy_value_list(values):
     return [value.copy() for value in values]
@@ -26,8 +27,24 @@ HAND_SNAPSHOT_KEYS = (
     "RightControllerFinger",
 )
 
+BODY_TRACKER_NAMES = (
+    "LeftShoulder",
+    "RightShoulder",
+    "LeftElbow",
+    "RightElbow",
+)
+
+BODY_SNAPSHOT_KEYS = tuple(
+    key
+    for name in BODY_TRACKER_NAMES
+    for key in (f"{name}Position", f"{name}Rotation")
+)
+
 def snapshot_hand_data(source):
     return {key: copy_value_list(source[key]) for key in HAND_SNAPSHOT_KEYS}
+
+def snapshot_body_data(source):
+    return {key: copy_value_list(source[key]) for key in BODY_SNAPSHOT_KEYS if key in source}
 
 def get_value(value, value_d):
     if value["e"]:
@@ -145,6 +162,56 @@ def handling_hand_data(data, default_data):
 
     return wrist_position_l, quat_l, finger_l, wrist_position_r, quat_r, finger_r
 
+def _normalized_quat(values):
+    quat = np.array(values, dtype=np.float64)
+    norm = np.linalg.norm(quat)
+    if not np.isfinite(norm) or norm < 1e-6:
+        return (0.0, 0.0, 0.0, 1.0)
+    quat /= norm
+    return tuple(float(v) for v in quat)
+
+def handling_body_data(data, default_data):
+    body_cfg = g.config["Tracking"].get("Body", {})
+    tracker_cfg = body_cfg.get("trackers", {})
+    mode = int(body_cfg.get("tracker_mode", 7))
+    transforms = {}
+    with g.data_lock:
+        state_snapshot = dict(g.maxine_body_trackers)
+
+    for name in BODY_TRACKER_NAMES:
+        if "Shoulder" in name and not body_cfg.get("send_shoulders", True):
+            enabled = False
+        elif "Elbow" in name and not body_cfg.get("send_elbows", True):
+            enabled = False
+        else:
+            enabled = bool(getattr(state_snapshot.get(name), "enabled", False))
+
+        pos_key = f"{name}Position"
+        rot_key = f"{name}Rotation"
+        if pos_key not in data or rot_key not in data:
+            continue
+
+        position = tuple(
+            get_value(value, default)
+            for value, default in zip(data[pos_key], default_data[pos_key])
+        )
+        rotation = _normalized_quat(
+            [
+                get_value(value, default)
+                for value, default in zip(data[rot_key], default_data[rot_key])
+            ]
+        )
+        cfg = tracker_cfg.get(name, {})
+        transforms[name] = TrackerTransform(
+            index=int(cfg.get("index", 0)),
+            mode=int(cfg.get("mode", mode)),
+            position=position,
+            rotation=rotation,
+            serial=str(cfg.get("serial", "HMD")),
+            enable=enabled,
+        )
+    return transforms
+
 def apply_hand_controller_state(hand_state):
     wrist_position_l, quat_l, finger_l, wrist_position_r, quat_r, finger_r = hand_state
     g.controller.left_hand.position = wrist_position_l
@@ -153,6 +220,9 @@ def apply_hand_controller_state(hand_state):
     g.controller.right_hand.position = wrist_position_r
     g.controller.right_hand.rotation = quat_r
     g.controller.right_hand.finger = finger_r
+
+def apply_body_controller_state(body_state):
+    g.controller.body_trackers = body_state
 
 prev_x=None
 prev_y=None
@@ -244,13 +314,18 @@ def hmd_send_thread(target_ip):
 def hand_send_thread():
     frame_duration = 1.0 / 60.0
     while not g.stop_event.is_set():
-        if g.config["Tracking"]["Hand"]["enable"] or g.config["Tracking"]["LeftController"]["enable"] or g.config["Tracking"]["RightController"]["enable"]:
+        body_enabled = g.config["Tracking"].get("Body", {}).get("enable", False)
+        if g.config["Tracking"]["Hand"]["enable"] or g.config["Tracking"]["LeftController"]["enable"] or g.config["Tracking"]["RightController"]["enable"] or body_enabled:
             with g.data_lock:
                 data_snapshot = snapshot_hand_data(g.data)
                 default_snapshot = snapshot_hand_data(g.default_data)
+                body_data_snapshot = snapshot_body_data(g.data)
+                body_default_snapshot = snapshot_body_data(g.default_data)
             hand_state = handling_hand_data(data_snapshot, default_snapshot)
+            body_state = handling_body_data(body_data_snapshot, body_default_snapshot) if body_enabled else {}
             with g.data_lock:
                 apply_hand_controller_state(hand_state)
+                apply_body_controller_state(body_state)
             try:
                 g.controller.update()
             except OSError:

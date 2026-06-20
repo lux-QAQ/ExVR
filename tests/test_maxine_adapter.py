@@ -22,7 +22,12 @@ class MaxineAdapterTests(unittest.TestCase):
         self._data = copy.deepcopy(g.data)
         self._latest_data = list(g.latest_data)
         self._face_version = g.face_version
+        self._maxine_body_trackers = copy.deepcopy(getattr(g, "maxine_body_trackers", {}))
+        self._maxine_body_result = getattr(g, "maxine_body_result", None)
+        self._pose_landmarks = getattr(g, "pose_landmarks", None)
+        self._body_state = copy.deepcopy(maxine_adapter._body_state)
         maxine_adapter._face_mapper = None
+        maxine_adapter._body_state.clear()
 
     def tearDown(self) -> None:
         g.config = self._config
@@ -31,7 +36,12 @@ class MaxineAdapterTests(unittest.TestCase):
         g.face_version = self._face_version
         g.maxine_face_result = None
         g.maxine_face_landmarks = None
+        g.maxine_body_trackers = self._maxine_body_trackers
+        g.maxine_body_result = self._maxine_body_result
+        g.pose_landmarks = self._pose_landmarks
         maxine_adapter._face_mapper = None
+        maxine_adapter._body_state.clear()
+        maxine_adapter._body_state.update(self._body_state)
 
     def _fake_face_result(self):
         expressions = [0.0] * 53
@@ -50,6 +60,27 @@ class MaxineAdapterTests(unittest.TestCase):
             boxes=[SimpleNamespace(x=160.0, y=120.0, width=320.0, height=240.0)],
             landmarks2d=landmarks2d,
             landmarks3d=landmarks3d,
+        )
+
+    def _fake_body_result(self, confidence_value: float = 0.8, detected: bool = True):
+        keypoints3d = [_point3(0.0, 0.0, 0.0) for _ in range(34)]
+        keypoints2d = [_point2(0.0, 0.0) for _ in range(34)]
+        joint_angles = [SimpleNamespace(x=0.0, y=0.0, z=0.0, w=1.0) for _ in range(34)]
+        confidence = [0.0] * 34
+        keypoints3d[6] = _point3(0.0, 0.0, 1000.0)
+        keypoints3d[20] = _point3(100.0, 50.0, 980.0)
+        keypoints3d[21] = _point3(-100.0, 50.0, 980.0)
+        keypoints3d[22] = _point3(200.0, 120.0, 950.0)
+        keypoints3d[23] = _point3(-200.0, 120.0, 950.0)
+        for idx in (20, 21, 22, 23):
+            confidence[idx] = confidence_value
+        return SimpleNamespace(
+            detected=detected,
+            num_keypoints=34,
+            keypoints2d=keypoints2d,
+            keypoints3d=keypoints3d,
+            joint_angles=joint_angles,
+            confidence=confidence,
         )
 
     def test_mapper_combines_multi_source_targets(self) -> None:
@@ -85,6 +116,37 @@ class MaxineAdapterTests(unittest.TestCase):
         self.assertEqual(g.latest_data[25], 0.65)
         self.assertAlmostEqual(g.latest_data[114], 0.5)
         self.assertAlmostEqual(g.latest_data[115], 0.5)
+
+    def test_apply_maxine_body_writes_tracker_state_and_data(self) -> None:
+        g.config["Tracking"].setdefault("Body", {})["enable"] = True
+        g.config["Model"].setdefault("Maxine", {})["body_position_scale"] = [0.001, -0.001, -0.001]
+        g.config["Model"]["Maxine"]["body_position_offset"] = [0.0, 0.0, 0.0]
+
+        maxine_adapter.apply_maxine_body(self._fake_body_result())
+
+        left_shoulder = g.maxine_body_trackers["LeftShoulder"]
+        self.assertTrue(left_shoulder.enabled)
+        self.assertAlmostEqual(left_shoulder.position[0], 0.1)
+        self.assertAlmostEqual(left_shoulder.position[1], -0.05)
+        self.assertAlmostEqual(left_shoulder.position[2], 0.02)
+        self.assertEqual(left_shoulder.rotation, (0.0, 0.0, 0.0, 1.0))
+        self.assertAlmostEqual(g.data["LeftShoulderPosition"][0]["v"], 0.1)
+        self.assertAlmostEqual(g.data["LeftShoulderRotation"][3]["v"], 1.0)
+        self.assertIs(g.pose_landmarks, g.maxine_body_result)
+
+    def test_apply_maxine_body_holds_then_disables_low_confidence(self) -> None:
+        g.config["Tracking"].setdefault("Body", {})["enable"] = True
+        g.config["Model"].setdefault("Maxine", {})["body_confidence_on"] = 0.35
+        g.config["Model"]["Maxine"]["body_confidence_hold"] = 0.2
+        g.config["Model"]["Maxine"]["body_hold_frames"] = 1
+
+        maxine_adapter.apply_maxine_body(self._fake_body_result(confidence_value=0.8))
+        maxine_adapter.apply_maxine_body(self._fake_body_result(confidence_value=0.1))
+        self.assertTrue(g.maxine_body_trackers["LeftElbow"].enabled)
+        self.assertEqual(g.maxine_body_trackers["LeftElbow"].hold_count, 1)
+
+        maxine_adapter.apply_maxine_body(self._fake_body_result(confidence_value=0.1))
+        self.assertFalse(g.maxine_body_trackers["LeftElbow"].enabled)
 
 
 if __name__ == "__main__":

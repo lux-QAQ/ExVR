@@ -18,6 +18,15 @@ class Transform:
     force_enable: bool
     change_flag: bool
 
+@dataclass
+class TrackerTransform:
+    index: int
+    mode: int
+    position: tuple
+    rotation: tuple
+    serial: str
+    enable: bool
+
 # GloveControllerSender equivalent in Python
 class GloveControllerSender:
     def __init__(self, osc_ip: str = "127.0.0.1", osc_port: int = 39570):
@@ -26,6 +35,7 @@ class GloveControllerSender:
 
         self.left_hand = Transform((0, 0, 0), (0, 0, 0, 1), (1.0, 1.0, 1.0, 1.0, 1.0),False,False,False,True)
         self.right_hand = Transform((0, 0, 0), (0, 0, 0, 1), (1.0, 1.0, 1.0, 1.0, 1.0),False,False,False,True)
+        self.body_trackers = {}
         self.keepalive_interval = 0.5
         self.pose_epsilon = 1e-4
         self._last_hand = {True: None, False: None}
@@ -33,6 +43,9 @@ class GloveControllerSender:
         self._last_finger = {True: None, False: None}
         self._last_finger_time = {True: 0.0, False: 0.0}
         self._last_disabled = {True: None, False: None}
+        self._last_tracker = {}
+        self._last_tracker_time = {}
+        self._last_tracker_disabled = {}
         self._last_input = {}
         self._last_input_time = {}
         self.vmt_init()
@@ -89,6 +102,41 @@ class GloveControllerSender:
         self._last_disabled[is_left_hand] = True
         self._last_hand_time[is_left_hand] = time.monotonic()
         message = [1 if is_left_hand else 2, 0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0]
+        self.client.send_message("/VMT/Room/Unity", message)
+
+    def send_tracker(self, target: TrackerTransform):
+        tracker_key = tuple(target.position) + tuple(target.rotation)
+        if (
+            self._last_tracker_disabled.get(target.index) is not True
+            and not self._values_changed(self._last_tracker.get(target.index), tracker_key)
+            and not self._due(self._last_tracker_time.get(target.index, 0.0))
+        ):
+            return
+        self._last_tracker[target.index] = tracker_key
+        self._last_tracker_time[target.index] = time.monotonic()
+        self._last_tracker_disabled[target.index] = False
+        message = [
+            int(target.index),
+            int(target.mode),
+            0.0,
+            target.position[0],
+            target.position[1],
+            target.position[2],
+            target.rotation[0],
+            target.rotation[1],
+            target.rotation[2],
+            target.rotation[3],
+            target.serial,
+        ]
+        self.client.send_message("/VMT/Joint/Driver", message)
+
+    def disable_tracker(self, index):
+        index = int(index)
+        if self._last_tracker_disabled.get(index) is True and not self._due(self._last_tracker_time.get(index, 0.0)):
+            return
+        self._last_tracker_disabled[index] = True
+        self._last_tracker_time[index] = time.monotonic()
+        message = [index, 0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0]
         self.client.send_message("/VMT/Room/Unity", message)
 
     def send_finger(self, is_left_hand, target: Transform):
@@ -171,3 +219,9 @@ class GloveControllerSender:
         else:
             self.send_hand(False, self.right_hand)
             self.send_finger(False, self.right_hand)
+
+        for tracker in self.body_trackers.values():
+            if tracker.enable:
+                self.send_tracker(tracker)
+            else:
+                self.disable_tracker(tracker.index)

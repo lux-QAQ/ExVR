@@ -5,6 +5,7 @@ import math
 import os
 import sys
 from pathlib import Path
+from dataclasses import dataclass
 from types import SimpleNamespace
 from typing import Any
 
@@ -18,6 +19,13 @@ FACE_BLENDSHAPE_COUNT = 64
 HEAD_POSITION_OFFSET = 64
 HEAD_ROTATION_OFFSET = 67
 HEAD_IMAGE_POSITION_OFFSET = 114
+
+BODY_TRACKER_KEYPOINTS = {
+    "LeftShoulder": 20,
+    "RightShoulder": 21,
+    "LeftElbow": 22,
+    "RightElbow": 23,
+}
 
 
 def _repo_root() -> Path:
@@ -119,6 +127,7 @@ def create_bridge_config(exvr_maxine, config: dict[str, Any] | None = None):
     face_tracking = tracking_cfg.get("Face", {})
     head_tracking = tracking_cfg.get("Head", {})
     pose_tracking = tracking_cfg.get("Pose", {})
+    body_tracking = tracking_cfg.get("Body", {})
 
     bridge_cfg = exvr_maxine.MaxineBridgeConfig()
     bridge_cfg.model_dir = str(model_dir)
@@ -132,7 +141,7 @@ def create_bridge_config(exvr_maxine, config: dict[str, Any] | None = None):
     bridge_cfg.enable_body = (
         bool(maxine_cfg.get("enable", True))
         and pose_tracking.get("backend", "maxine") == "maxine"
-        and bool(pose_tracking.get("enable", False))
+        and (bool(pose_tracking.get("enable", False)) or bool(body_tracking.get("enable", False)))
     )
 
     bridge_cfg.face.temporal_filter = int(maxine_cfg.get("face_temporal_filter", 55))
@@ -194,6 +203,7 @@ class MaxineFaceMapper:
 
 
 _face_mapper: MaxineFaceMapper | None = None
+_body_state: dict[str, "BodyTrackerState"] = {}
 
 
 def get_face_mapper() -> MaxineFaceMapper:
@@ -335,8 +345,127 @@ def apply_maxine_face(face_result, image_shape: tuple[int, int, int] | tuple[int
         g.face_version += 1
 
 
+@dataclass
+class BodyTrackerState:
+    position: tuple[float, float, float] = (0.0, 0.0, 0.0)
+    rotation: tuple[float, float, float, float] = (0.0, 0.0, 0.0, 1.0)
+    confidence: float = 0.0
+    enabled: bool = False
+    hold_count: int = 0
+
+
+def _vec3_tuple(point) -> tuple[float, float, float]:
+    return float(point.x), float(point.y), float(point.z)
+
+
+def _quat_tuple(quat) -> tuple[float, float, float, float]:
+    values = np.array([float(quat.x), float(quat.y), float(quat.z), float(quat.w)], dtype=np.float64)
+    norm = float(np.linalg.norm(values))
+    if not math.isfinite(norm) or norm < 1e-6:
+        return 0.0, 0.0, 0.0, 1.0
+    values /= norm
+    return tuple(float(v) for v in values)
+
+
+def _body_position(point, anchor, scale: list[float], offset: list[float]) -> tuple[float, float, float]:
+    px, py, pz = _vec3_tuple(point)
+    ax, ay, az = _vec3_tuple(anchor)
+    return (
+        (px - ax) * float(scale[0]) + float(offset[0]),
+        (py - ay) * float(scale[1]) + float(offset[1]),
+        (pz - az) * float(scale[2]) + float(offset[2]),
+    )
+
+
+def _body_config() -> dict[str, Any]:
+    maxine_cfg = g.config.get("Model", {}).get("Maxine", {})
+    return {
+        "confidence_on": float(maxine_cfg.get("body_confidence_on", 0.35)),
+        "confidence_hold": float(maxine_cfg.get("body_confidence_hold", 0.20)),
+        "hold_frames": int(maxine_cfg.get("body_hold_frames", 12)),
+        "anchor_keypoint": int(maxine_cfg.get("body_anchor_keypoint", 6)),
+        "position_scale": list(maxine_cfg.get("body_position_scale", [0.001, -0.001, -0.001])),
+        "position_offset": list(maxine_cfg.get("body_position_offset", [0.0, 0.0, 0.0])),
+    }
+
+
+def _should_send_tracker(name: str) -> bool:
+    body_cfg = g.config.get("Tracking", {}).get("Body", {})
+    if not body_cfg.get("enable", False):
+        return False
+    if "Shoulder" in name:
+        return body_cfg.get("send_shoulders", True)
+    if "Elbow" in name:
+        return body_cfg.get("send_elbows", True)
+    return True
+
+
+def _write_body_data(name: str, state: BodyTrackerState) -> None:
+    pos_key = f"{name}Position"
+    rot_key = f"{name}Rotation"
+    if pos_key in g.data:
+        for i, value in enumerate(state.position):
+            g.data[pos_key][i]["v"] = value
+    if rot_key in g.data:
+        for i, value in enumerate(state.rotation):
+            g.data[rot_key][i]["v"] = value
+
+
 def apply_maxine_body(body_result) -> None:
+    if not getattr(body_result, "detected", False):
+        with g.data_lock:
+            for state in _body_state.values():
+                state.enabled = False
+            g.maxine_body_trackers = dict(_body_state)
+            g.maxine_body_result = body_result
+            g.pose_landmarks = body_result
+        return
+
+    cfg = _body_config()
+    keypoints3d = list(getattr(body_result, "keypoints3d", []))
+    joint_angles = list(getattr(body_result, "joint_angles", []))
+    confidence = list(getattr(body_result, "confidence", []))
+    anchor_idx = cfg["anchor_keypoint"]
+    if not keypoints3d or anchor_idx >= len(keypoints3d):
+        return
+
+    anchor = keypoints3d[anchor_idx]
+    next_state: dict[str, BodyTrackerState] = {}
+    for name, keypoint_idx in BODY_TRACKER_KEYPOINTS.items():
+        current = _body_state.get(name, BodyTrackerState())
+        if keypoint_idx >= len(keypoints3d) or not _should_send_tracker(name):
+            current.enabled = False
+            next_state[name] = current
+            continue
+
+        conf = float(confidence[keypoint_idx]) if keypoint_idx < len(confidence) else 0.0
+        if conf >= cfg["confidence_on"]:
+            rotation = _quat_tuple(joint_angles[keypoint_idx]) if keypoint_idx < len(joint_angles) else current.rotation
+            current = BodyTrackerState(
+                position=_body_position(keypoints3d[keypoint_idx], anchor, cfg["position_scale"], cfg["position_offset"]),
+                rotation=rotation,
+                confidence=conf,
+                enabled=True,
+                hold_count=0,
+            )
+        elif conf >= cfg["confidence_hold"] and current.enabled:
+            current.confidence = conf
+            current.hold_count = min(current.hold_count + 1, cfg["hold_frames"])
+        elif current.enabled and current.hold_count < cfg["hold_frames"]:
+            current.confidence = conf
+            current.hold_count += 1
+        else:
+            current.confidence = conf
+            current.enabled = False
+
+        next_state[name] = current
+
+    _body_state.clear()
+    _body_state.update(next_state)
     with g.data_lock:
+        for name, state in _body_state.items():
+            _write_body_data(name, state)
+        g.maxine_body_trackers = dict(_body_state)
         g.maxine_body_result = body_result
         g.pose_landmarks = body_result
 

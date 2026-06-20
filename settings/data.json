@@ -841,6 +841,190 @@
             "e": true
         }
     ],
+    "LeftShoulderPosition": [
+        {
+            "k": "x",
+            "v": 0.0,
+            "s": 0.0,
+            "e": true
+        },
+        {
+            "k": "y",
+            "v": 0.0,
+            "s": 0.0,
+            "e": true
+        },
+        {
+            "k": "z",
+            "v": 0.0,
+            "s": 0.0,
+            "e": true
+        }
+    ],
+    "LeftShoulderRotation": [
+        {
+            "k": "x",
+            "v": 0.0,
+            "s": 0.0,
+            "e": true
+        },
+        {
+            "k": "y",
+            "v": 0.0,
+            "s": 0.0,
+            "e": true
+        },
+        {
+            "k": "z",
+            "v": 0.0,
+            "s": 0.0,
+            "e": true
+        },
+        {
+            "k": "w",
+            "v": 1.0,
+            "s": 0.0,
+            "e": true
+        }
+    ],
+    "RightShoulderPosition": [
+        {
+            "k": "x",
+            "v": 0.0,
+            "s": 0.0,
+            "e": true
+        },
+        {
+            "k": "y",
+            "v": 0.0,
+            "s": 0.0,
+            "e": true
+        },
+        {
+            "k": "z",
+            "v": 0.0,
+            "s": 0.0,
+            "e": true
+        }
+    ],
+    "RightShoulderRotation": [
+        {
+            "k": "x",
+            "v": 0.0,
+            "s": 0.0,
+            "e": true
+        },
+        {
+            "k": "y",
+            "v": 0.0,
+            "s": 0.0,
+            "e": true
+        },
+        {
+            "k": "z",
+            "v": 0.0,
+            "s": 0.0,
+            "e": true
+        },
+        {
+            "k": "w",
+            "v": 1.0,
+            "s": 0.0,
+            "e": true
+        }
+    ],
+    "LeftElbowPosition": [
+        {
+            "k": "x",
+            "v": 0.0,
+            "s": 0.0,
+            "e": true
+        },
+        {
+            "k": "y",
+            "v": 0.0,
+            "s": 0.0,
+            "e": true
+        },
+        {
+            "k": "z",
+            "v": 0.0,
+            "s": 0.0,
+            "e": true
+        }
+    ],
+    "LeftElbowRotation": [
+        {
+            "k": "x",
+            "v": 0.0,
+            "s": 0.0,
+            "e": true
+        },
+        {
+            "k": "y",
+            "v": 0.0,
+            "s": 0.0,
+            "e": true
+        },
+        {
+            "k": "z",
+            "v": 0.0,
+            "s": 0.0,
+            "e": true
+        },
+        {
+            "k": "w",
+            "v": 1.0,
+            "s": 0.0,
+            "e": true
+        }
+    ],
+    "RightElbowPosition": [
+        {
+            "k": "x",
+            "v": 0.0,
+            "s": 0.0,
+            "e": true
+        },
+        {
+            "k": "y",
+            "v": 0.0,
+            "s": 0.0,
+            "e": true
+        },
+        {
+            "k": "z",
+            "v": 0.0,
+            "s": 0.0,
+            "e": true
+        }
+    ],
+    "RightElbowRotation": [
+        {
+            "k": "x",
+            "v": 0.0,
+            "s": 0.0,
+            "e": true
+        },
+        {
+            "k": "y",
+            "v": 0.0,
+            "s": 0.0,
+            "e": true
+        },
+        {
+            "k": "z",
+            "v": 0.0,
+            "s": 0.0,
+            "e": true
+        },
+        {
+            "k": "w",
+            "v": 1.0,
+            "s": 0.0,
+            "e": true
+        }
+    ],
     "HeadImagePosition": [
         {
             "k": "x",

@@ -86,6 +86,32 @@
             "shift_l_y": 0.25,
             "shift_r_y": 0.25
         },
+        "Body": {
+            "enable": true,
+            "send_shoulders": true,
+            "send_elbows": true,
+            "send_wrists": false,
+            "send_chest": false,
+            "tracker_mode": 7,
+            "trackers": {
+                "LeftShoulder": {
+                    "index": 3,
+                    "serial": "HMD"
+                },
+                "RightShoulder": {
+                    "index": 4,
+                    "serial": "HMD"
+                },
+                "LeftElbow": {
+                    "index": 5,
+                    "serial": "HMD"
+                },
+                "RightElbow": {
+                    "index": 6,
+                    "serial": "HMD"
+                }
+            }
+        },
         "Hand": {
             "enable": true,
             "x_scalar": 1.1,
@@ -196,6 +222,20 @@
             "body_mode": 0,
             "body_fullbody_only": false,
             "body_postprocess_joint_angle": true,
+            "body_anchor_keypoint": 6,
+            "body_confidence_on": 0.35,
+            "body_confidence_hold": 0.2,
+            "body_hold_frames": 12,
+            "body_position_scale": [
+                0.001,
+                -0.001,
+                -0.001
+            ],
+            "body_position_offset": [
+                0.0,
+                0.0,
+                0.0
+            ],
             "focal_length": 0.0,
             "Head": {
                 "position_scale": [

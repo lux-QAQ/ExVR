@@ -6,6 +6,24 @@ import onnxruntime as ort
 from typing import Tuple
 import utils.globals as g
 
+MAXINE_BODY_SKELETON = (
+    (3, 6),
+    (6, 20),
+    (6, 21),
+    (20, 21),
+    (20, 22),
+    (22, 24),
+    (21, 23),
+    (23, 25),
+)
+
+
+def _point_xy(point):
+    if hasattr(point, "x") and hasattr(point, "y"):
+        return float(point.x), float(point.y)
+    return float(point[0]), float(point[1])
+
+
 def pose_pred_handling(detection_result):
     g.pose_landmarks = detection_result
     keypoints = detection_result[1]
@@ -41,6 +59,25 @@ def pose_pred_handling(detection_result):
 
 def draw_pose_landmarks(rgb_image):
     if g.pose_landmarks is not None:
+        if hasattr(g.pose_landmarks, "keypoints2d"):
+            keypoints = list(getattr(g.pose_landmarks, "keypoints2d", []))
+            scores = list(getattr(g.pose_landmarks, "confidence", []))
+            thr = g.config.get("Model", {}).get("Maxine", {}).get("body_confidence_hold", 0.2)
+            for idx, point in enumerate(keypoints):
+                score = scores[idx] if idx < len(scores) else 0.0
+                if score > thr:
+                    x, y = _point_xy(point)
+                    cv2.circle(rgb_image, (int(x), int(y)), 2, (0, 255, 0), -1)
+            for u, v in MAXINE_BODY_SKELETON:
+                if u < len(keypoints) and v < len(keypoints):
+                    score_u = scores[u] if u < len(scores) else 0.0
+                    score_v = scores[v] if v < len(scores) else 0.0
+                    if score_u > thr and score_v > thr:
+                        ux, uy = _point_xy(keypoints[u])
+                        vx, vy = _point_xy(keypoints[v])
+                        cv2.line(rgb_image, (int(ux), int(uy)), (int(vx), int(vy)), (0, 255, 255), 1)
+            return rgb_image
+
         keypoints_image = g.pose_landmarks[0]
         scores = g.pose_landmarks[2]
         thr = g.config["Model"]["Pose"]["min_pose_detection_confidence"]

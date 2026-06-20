@@ -52,10 +52,11 @@ class Tracker:
     def _maxine_body_needed(self):
         maxine_cfg = g.config.get("Model", {}).get("Maxine", {})
         pose_cfg = g.config["Tracking"]["Pose"]
+        body_cfg = g.config["Tracking"].get("Body", {})
         return (
             maxine_cfg.get("enable", True)
             and pose_cfg.get("backend", "maxine") == "maxine"
-            and pose_cfg.get("enable", False)
+            and (pose_cfg.get("enable", False) or body_cfg.get("enable", False))
         )
 
     def _ensure_maxine(self):
