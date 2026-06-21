@@ -97,6 +97,10 @@
             "send_chest": false,
             "tracker_mode": 7,
             "trackers": {
+                "Chest": {
+                    "index": 7,
+                    "serial": "HMD"
+                },
                 "LeftShoulder": {
                     "index": 3,
                     "serial": "HMD"
@@ -111,6 +115,14 @@
                 },
                 "RightElbow": {
                     "index": 6,
+                    "serial": "HMD"
+                },
+                "LeftWrist": {
+                    "index": 8,
+                    "serial": "HMD"
+                },
+                "RightWrist": {
+                    "index": 9,
                     "serial": "HMD"
                 }
             }
@@ -138,10 +150,43 @@
             "pinch_smoothing_alpha": 0.5,
             "finger_action_threshold": 10,
             "enable_finger_action": true,
+            "send_vmt_pose": true,
+            "send_vmt_skeleton": true,
+            "send_vmt_inputs": true,
+            "vmt_left_index": 1,
+            "vmt_right_index": 2,
+            "vmt_left_mode": 5,
+            "vmt_right_mode": 6,
+            "vmt_target_serial": "HMD",
             "input_width": 640,
             "input_height": 480,
             "preserve_aspect": true,
             "use_maxine_wrist_position": true,
+            "depth_model": "fusion",
+            "depth_fusion": {
+                "enable": true,
+                "use_maxine_xy": true,
+                "legacy_weight": 0.55,
+                "maxine_weight": 0.25,
+                "anthropometric_weight": 0.2,
+                "maxine_z_gain": 3.0,
+                "apparent_size_gain": 0.28,
+                "extension_forward_gain": 0.18,
+                "extension_neutral": 0.72,
+                "temporal_alpha": 0.55,
+                "baseline_alpha": 0.02,
+                "baseline_update_extension_max": 0.68,
+                "body_confidence_min": 0.2,
+                "min_depth": -1.2,
+                "max_depth": 0.3,
+                "apparent_min_delta": -0.35,
+                "apparent_max_delta": 0.25
+            },
+            "side_resolver_use_maxine_wrist": true,
+            "side_resolver_use_temporal": true,
+            "side_resolver_margin": 0.05,
+            "side_resolver_maxine_max_distance": 0.28,
+            "side_resolver_temporal_max_distance": 0.55,
             "hand_detection_upper_threshold": 100,
             "hand_detection_lower_threshold": 10,
             "enable_swap_strategy": true,
@@ -235,14 +280,15 @@
             "body_mode": 0,
             "body_fullbody_only": false,
             "body_postprocess_joint_angle": true,
+            "body_rotation_source": "direction",
             "body_anchor_keypoint": 6,
             "body_confidence_on": 0.35,
             "body_confidence_hold": 0.2,
             "body_hold_frames": 12,
             "body_position_scale": [
-                0.001,
                 -0.001,
-                -0.001
+                -0.001,
+                0.001
             ],
             "body_position_offset": [
                 0.0,
@@ -250,6 +296,7 @@
                 0.0
             ],
             "focal_length": 0.0,
+            "body_focal_length": 800.0,
             "Head": {
                 "position_scale": [
                     1.0,
@@ -260,6 +307,11 @@
                     0.0,
                     0.0,
                     0.0
+                ],
+                "rotation_scale": [
+                    1.0,
+                    -1.0,
+                    -1.0
                 ],
                 "rotation_offset": [
                     0.0,

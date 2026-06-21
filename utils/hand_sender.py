@@ -50,6 +50,24 @@ class GloveControllerSender:
         self._last_input_time = {}
         self.vmt_init()
 
+    def _hand_cfg(self):
+        return g.config.get("Tracking", {}).get("Hand", {})
+
+    def _vmt_hand_index(self, is_left_hand):
+        # VMT device indices are semantic output slots, not a coordinate-system
+        # correction knob. A recognized left hand must always drive the left VMT
+        # controller index, and a recognized right hand must always drive the
+        # right index. Axis/sign fixes belong upstream where positions are built.
+        key = "vmt_left_index" if is_left_hand else "vmt_right_index"
+        return int(self._hand_cfg().get(key, 1 if is_left_hand else 2))
+
+    def _vmt_hand_mode(self, is_left_hand):
+        key = "vmt_left_mode" if is_left_hand else "vmt_right_mode"
+        return int(self._hand_cfg().get(key, 5 if is_left_hand else 6))
+
+    def _vmt_target_serial(self):
+        return str(self._hand_cfg().get("vmt_target_serial", "HMD"))
+
     def _due(self, last_time):
         return (time.monotonic() - last_time) >= self.keepalive_interval
 
@@ -70,6 +88,8 @@ class GloveControllerSender:
         return True
 
     def send_hand(self, is_left_hand, target: Transform):
+        if not g.config["Tracking"]["Hand"].get("send_vmt_pose", True):
+            return
         hand_key = tuple(target.position) + tuple(target.rotation)
         if self._last_disabled[is_left_hand] is not True and not self._values_changed(self._last_hand[is_left_hand], hand_key) and not self._due(self._last_hand_time[is_left_hand]):
             return
@@ -77,8 +97,8 @@ class GloveControllerSender:
         self._last_hand_time[is_left_hand] = time.monotonic()
         self._last_disabled[is_left_hand] = False
         message = [
-            1 if is_left_hand else 2,  # lefthand ? 1 : 2
-            5 if is_left_hand else 6,  # enable
+            self._vmt_hand_index(is_left_hand),
+            self._vmt_hand_mode(is_left_hand),
             0.0,  # timeoffset
             target.position[0],
             target.position[1],
@@ -87,7 +107,7 @@ class GloveControllerSender:
             target.rotation[1],
             target.rotation[2],
             target.rotation[3],
-            "HMD",  # serial
+            self._vmt_target_serial(),
         ]
 
         # if target.follow:
@@ -97,11 +117,13 @@ class GloveControllerSender:
         self.client.send_message("/VMT/Joint/Driver", message)
 
     def disable_hand(self,is_left_hand):
+        if not g.config["Tracking"]["Hand"].get("send_vmt_pose", True):
+            return
         if self._last_disabled[is_left_hand] is True and not self._due(self._last_hand_time[is_left_hand]):
             return
         self._last_disabled[is_left_hand] = True
         self._last_hand_time[is_left_hand] = time.monotonic()
-        message = [1 if is_left_hand else 2, 0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0]
+        message = [self._vmt_hand_index(is_left_hand), 0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0]
         self.client.send_message("/VMT/Room/Unity", message)
 
     def send_tracker(self, target: TrackerTransform):
@@ -140,6 +162,8 @@ class GloveControllerSender:
         self.client.send_message("/VMT/Room/Unity", message)
 
     def send_finger(self, is_left_hand, target: Transform):
+        if not g.config["Tracking"]["Hand"].get("send_vmt_skeleton", True):
+            return
         finger_key = tuple(float(value) for value in target.finger)
         if not self._values_changed(self._last_finger[is_left_hand], finger_key, 1e-3) and not self._due(self._last_finger_time[is_left_hand]):
             return
@@ -148,38 +172,44 @@ class GloveControllerSender:
         for i, value in enumerate(target.finger):
             index = i + 1
             message_0 = [
-                1 if is_left_hand else 2,  # lefthand ? 1 : 2
+                self._vmt_hand_index(is_left_hand),
                 int(index),
                 float(value),
                 0,
                 0,
             ]
             self.client.send_message("/VMT/Skeleton/Scalar", message_0)
-        message_1 = [1 if is_left_hand else 2, 0.0]  # lefthand ? 1 : 2
+        message_1 = [self._vmt_hand_index(is_left_hand), 0.0]
         self.client.send_message("/VMT/Skeleton/Apply", message_1)
 
     def send_button(self,is_left_hand, index,status):
+        if not g.config["Tracking"]["Hand"].get("send_vmt_inputs", True):
+            return
         cache_key = ("button", is_left_hand, index)
         if not self._input_changed_or_due(cache_key, int(status)):
             return
-        message = [1 if is_left_hand else 2, int(index), 0.0, int(status)]
+        message = [self._vmt_hand_index(is_left_hand), int(index), 0.0, int(status)]
         self.client.send_message("/VMT/Input/Button", message)
 
     def send_trigger(self, is_left_hand, index, status=0.0):
+        if not g.config["Tracking"]["Hand"].get("send_vmt_inputs", True):
+            return
         cache_key = ("trigger", is_left_hand, index)
         status = float(status)
         if not self._input_changed_or_due(cache_key, status):
             return
-        message = [1 if is_left_hand else 2, int(index), 0.0, status]
+        message = [self._vmt_hand_index(is_left_hand), int(index), 0.0, status]
         self.client.send_message("/VMT/Input/Trigger", message)
 
     def send_joystick(self, is_left_hand, index, status_0=0.0, status_1=0.0):
+        if not g.config["Tracking"]["Hand"].get("send_vmt_inputs", True):
+            return
         cache_key = ("joystick", is_left_hand, index)
         status = (float(status_0), float(status_1))
         if not self._input_changed_or_due(cache_key, status):
             return
         message = [
-            1 if is_left_hand else 2,  # lefthand ? 1 : 2
+            self._vmt_hand_index(is_left_hand),
             int(index),
             0.0,
             float(status_0),
@@ -188,11 +218,13 @@ class GloveControllerSender:
         self.client.send_message("/VMT/Input/Joystick", message)
 
     def send_joystick_click(self,is_left_hand, index, status):
+        if not g.config["Tracking"]["Hand"].get("send_vmt_inputs", True):
+            return
         cache_key = ("joystick_click", is_left_hand, index)
         if not self._input_changed_or_due(cache_key, int(status)):
             return
         message = [
-            1 if is_left_hand else 2,  # lefthand ? 1 : 2
+            self._vmt_hand_index(is_left_hand),
             int(index),
             0.0,
             int(status)

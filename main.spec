@@ -5,7 +5,9 @@ a = Analysis(
     ['main.py'],
     pathex=[],
     binaries=[],
-    datas=[],
+    datas=[
+        ('settings/model_manifest.json', 'settings'),
+    ],
     hiddenimports=[],
     hookspath=[],
     hooksconfig={},

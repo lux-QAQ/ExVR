@@ -179,13 +179,17 @@ class Tracker:
             g.hand_feature_model, g.hand_regression_model = initialize_hand_depth()
 
     def _ensure_pose(self):
-        if g.config["Tracking"]["Pose"].get("backend", "maxine") == "maxine":
+        if not self._python_pose_needed():
             self._close_detector(g.pose_detector)
             g.pose_detector = None
             return
-        if g.config["Tracking"]["Pose"]["enable"] and g.pose_detector is None:
+        if g.pose_detector is None:
             print("Initializing Pose")
             g.pose_detector = initialize_pose()
+
+    def _python_pose_needed(self):
+        pose_cfg = g.config["Tracking"]["Pose"]
+        return pose_cfg.get("enable", False) and pose_cfg.get("backend", "maxine") != "maxine"
 
     def restart_smoothing(self):
         print("restart smoothing")
@@ -231,7 +235,7 @@ class Tracker:
                 g.face_detector.detect_async(mp_image, timestamp_ms=timestamp_ms)
 
         self._ensure_pose()
-        if g.config["Tracking"]["Pose"]["enable"]:
+        if self._python_pose_needed() and g.pose_detector is not None:
             with perf_timer("pose_enqueue"):
                 g.pose_detector.detect_async(frame_for(self._python_tracker_target_size(image_rgb.shape)))
 

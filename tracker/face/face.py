@@ -6,6 +6,7 @@ from pathlib import Path
 from tracker.face.tongue import mouth_roi_on_image, detect_tongue
 from tracker.face.expression_mesh_preview import render_expression_mesh_preview
 import utils.globals as g
+from utils.blendshape_values import resolved_blendshape_snapshot
 from mediapipe.framework.formats import landmark_pb2
 from mediapipe import solutions
 from scipy.spatial.transform import Rotation as R
@@ -15,7 +16,7 @@ FACE_MODEL_PATH = Path(__file__).resolve().parents[2] / "models" / "face_landmar
 
 def _blendshape_snapshot():
     with g.data_lock:
-        return {item["k"]: float(item["v"]) for item in g.data.get("BlendShapes", []) if "k" in item}
+        return resolved_blendshape_snapshot(g.data, g.default_data)
 
 
 def _bs(values, name, default=0.0):

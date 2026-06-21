@@ -67,6 +67,84 @@ class BodySenderTests(unittest.TestCase):
         self.assertEqual(disabled[0][1][0], 3)
         self.assertEqual(disabled[0][1][1], 0)
 
+    def test_hand_pose_can_be_disabled_without_blocking_skeleton(self) -> None:
+        g.config["Tracking"]["Hand"]["send_vmt_pose"] = False
+        g.config["Tracking"]["Hand"]["send_vmt_skeleton"] = True
+        with patch("utils.hand_sender.udp_client.SimpleUDPClient", FakeOscClient):
+            sender = GloveControllerSender()
+            sender.send_hand(True, sender.left_hand)
+            sender.send_finger(True, sender.left_hand)
+
+        messages = FakeOscClient.instances[0].messages
+        self.assertFalse(any(msg[0] == "/VMT/Joint/Driver" for msg in messages))
+        self.assertTrue(any(msg[0] == "/VMT/Skeleton/Scalar" for msg in messages))
+
+    def test_hand_inputs_can_be_disabled(self) -> None:
+        g.config["Tracking"]["Hand"]["send_vmt_inputs"] = False
+        with patch("utils.hand_sender.udp_client.SimpleUDPClient", FakeOscClient):
+            sender = GloveControllerSender()
+            sender.send_trigger(True, 0, 1.0)
+            sender.send_button(True, 0, 1)
+
+        messages = FakeOscClient.instances[0].messages
+        self.assertFalse(any(msg[0].startswith("/VMT/Input/") for msg in messages))
+
+    def test_default_hand_sender_keeps_recognized_side_for_vmt(self) -> None:
+        with patch("utils.hand_sender.udp_client.SimpleUDPClient", FakeOscClient):
+            sender = GloveControllerSender()
+            sender.left_hand.position = (-0.2, 0.1, -0.4)
+            sender.right_hand.position = (0.2, 0.1, -0.4)
+            sender.send_hand(True, sender.left_hand)
+            sender.send_hand(False, sender.right_hand)
+
+        joint_messages = [msg for msg in FakeOscClient.instances[0].messages if msg[0] == "/VMT/Joint/Driver"]
+        self.assertEqual(joint_messages[0][1][0:2], [1, 5])
+        self.assertEqual(joint_messages[0][1][3:6], [-0.2, 0.1, -0.4])
+        self.assertEqual(joint_messages[1][1][0:2], [2, 6])
+        self.assertEqual(joint_messages[1][1][3:6], [0.2, 0.1, -0.4])
+
+    def test_hand_sender_uses_vmt_documented_left_right_mapping(self) -> None:
+        g.config["Tracking"]["Hand"]["vmt_left_index"] = 1
+        g.config["Tracking"]["Hand"]["vmt_right_index"] = 2
+        g.config["Tracking"]["Hand"]["vmt_left_mode"] = 5
+        g.config["Tracking"]["Hand"]["vmt_right_mode"] = 6
+        with patch("utils.hand_sender.udp_client.SimpleUDPClient", FakeOscClient):
+            sender = GloveControllerSender()
+            sender.left_hand.position = (0.1, 0.2, 0.3)
+            sender.right_hand.position = (0.4, 0.5, 0.6)
+            sender.send_hand(True, sender.left_hand)
+            sender.send_hand(False, sender.right_hand)
+
+        joint_messages = [msg for msg in FakeOscClient.instances[0].messages if msg[0] == "/VMT/Joint/Driver"]
+        self.assertEqual(joint_messages[0][1][0:2], [1, 5])
+        self.assertEqual(joint_messages[1][1][0:2], [2, 6])
+
+    def test_vmt_hand_index_is_consistent_for_pose_skeleton_and_inputs(self) -> None:
+        g.config["Tracking"]["Hand"]["vmt_left_index"] = 1
+        g.config["Tracking"]["Hand"]["vmt_right_index"] = 2
+        g.config["Tracking"]["Hand"]["vmt_left_mode"] = 5
+        g.config["Tracking"]["Hand"]["vmt_right_mode"] = 6
+        with patch("utils.hand_sender.udp_client.SimpleUDPClient", FakeOscClient):
+            sender = GloveControllerSender()
+            sender.left_hand.position = (0.1, 0.2, 0.3)
+            sender.right_hand.position = (0.4, 0.5, 0.6)
+            sender.send_hand(True, sender.left_hand)
+            sender.send_hand(False, sender.right_hand)
+            sender.send_finger(True, sender.left_hand)
+            sender.send_trigger(True, 0, 1.0)
+
+        messages = FakeOscClient.instances[0].messages
+        joint_messages = [msg for msg in messages if msg[0] == "/VMT/Joint/Driver"]
+        scalar_messages = [msg for msg in messages if msg[0] == "/VMT/Skeleton/Scalar"]
+        apply_messages = [msg for msg in messages if msg[0] == "/VMT/Skeleton/Apply"]
+        trigger_messages = [msg for msg in messages if msg[0] == "/VMT/Input/Trigger"]
+
+        self.assertEqual(joint_messages[0][1][0:2], [1, 5])
+        self.assertEqual(joint_messages[1][1][0:2], [2, 6])
+        self.assertEqual({msg[1][0] for msg in scalar_messages}, {1})
+        self.assertEqual(apply_messages[0][1][0], 1)
+        self.assertEqual(trigger_messages[0][1][0], 1)
+
     def test_handling_body_data_builds_enabled_tracker_transform(self) -> None:
         g.config["Tracking"].setdefault("Body", {})["enable"] = True
         g.config["Tracking"]["Body"]["tracker_mode"] = 7

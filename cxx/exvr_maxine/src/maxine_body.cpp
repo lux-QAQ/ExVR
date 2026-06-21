@@ -162,10 +162,20 @@ struct MaxineBody::Impl {
     result.frame_id = ++frame_id;
     result.num_keypoints = num_keypoints;
     result.detected = output_bboxes.num_boxes > 0;
-    result.selected_body_index = result.detected ? 0 : -1;
+    result.selected_body_index = -1;
 
-    const int bodies_to_copy = result.detected ? 1 : 0;
+    const int bodies_to_copy =
+        result.detected ? std::min<int>(output_bboxes.num_boxes, static_cast<int>(config.batch_size)) : 0;
     if (bodies_to_copy > 0) {
+      float best_area = -1.0f;
+      for (int i = 0; i < bodies_to_copy; ++i) {
+        const auto& box = output_bbox_data[static_cast<std::size_t>(i)];
+        const float area = std::max(0.0f, box.width) * std::max(0.0f, box.height);
+        if (area > best_area) {
+          best_area = area;
+          result.selected_body_index = i;
+        }
+      }
       const auto base = static_cast<std::size_t>(result.selected_body_index) * static_cast<std::size_t>(num_keypoints);
       result.keypoints2d.reserve(num_keypoints);
       result.keypoints3d.reserve(num_keypoints);
@@ -260,4 +270,3 @@ int MaxineBody::num_keypoints() const noexcept {
 }
 
 }  // namespace exvr::maxine
-

@@ -7,6 +7,7 @@ import utils.globals as g
 from scipy.spatial.transform import Rotation as R
 import numpy as np
 from utils.actions import set_head_yaw, set_head_pitch
+from utils.blendshape_values import get_value, resolved_blendshape_value
 from utils.hand_sender import TrackerTransform
 from utils.perf import perf_timer
 
@@ -29,10 +30,13 @@ HAND_SNAPSHOT_KEYS = (
 )
 
 BODY_TRACKER_NAMES = (
+    "Chest",
     "LeftShoulder",
     "RightShoulder",
     "LeftElbow",
     "RightElbow",
+    "LeftWrist",
+    "RightWrist",
 )
 
 BODY_SNAPSHOT_KEYS = tuple(
@@ -46,12 +50,6 @@ def snapshot_hand_data(source):
 
 def snapshot_body_data(source):
     return {key: copy_value_list(source[key]) for key in BODY_SNAPSHOT_KEYS if key in source}
-
-def get_value(value, value_d):
-    if value["e"]:
-        return value["v"] + value["s"]
-    else:
-        return value_d["v"] + value_d["s"]
 
 def get_value_without_shifting(value, value_d):
     if value["e"]:
@@ -67,10 +65,8 @@ def get_shift(value, value_d):
 
 def pack_data(data, default_data):
     chunks = []
-    for value, value_d in zip(data["BlendShapes"][1:], default_data["BlendShapes"][1:]):
-        v = get_value(value, value_d) * value["w"]
-        if np.abs(v) > value["max"]:
-            v = np.sign(v) * value["max"]
+    for idx, (value, value_d) in enumerate(zip(data["BlendShapes"][1:], default_data["BlendShapes"][1:]), start=1):
+        v = resolved_blendshape_value(value, value_d, idx)
         chunks.append(struct.pack(">f", v))
     return b"".join(chunks)
 
@@ -180,9 +176,13 @@ def handling_body_data(data, default_data):
         state_snapshot = dict(g.maxine_body_trackers)
 
     for name in BODY_TRACKER_NAMES:
-        if "Shoulder" in name and not body_cfg.get("send_shoulders", True):
+        if name == "Chest" and not body_cfg.get("send_chest", False):
+            enabled = False
+        elif "Shoulder" in name and not body_cfg.get("send_shoulders", True):
             enabled = False
         elif "Elbow" in name and not body_cfg.get("send_elbows", True):
+            enabled = False
+        elif "Wrist" in name and not body_cfg.get("send_wrists", False):
             enabled = False
         else:
             enabled = bool(getattr(state_snapshot.get(name), "enabled", False))

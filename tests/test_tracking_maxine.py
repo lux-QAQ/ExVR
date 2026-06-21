@@ -8,6 +8,7 @@ import numpy as np
 
 import utils.globals as g
 import utils.tracking as tracking
+from tracker.maxine import maxine_adapter
 
 
 class FakeClosable:
@@ -140,6 +141,34 @@ class TrackingMaxineTests(unittest.TestCase):
         self.assertIs(g.hand_detector, fake_hand)
         self.assertEqual(g.config["Tracking"]["Hand"]["backend"], "mediapipe")
         init_hand.assert_called_once()
+
+    def test_maxine_body_uses_body_specific_focal_length(self) -> None:
+        class FakeBridgeConfig:
+            def __init__(self) -> None:
+                self.model_dir = ""
+                self.width = 0
+                self.height = 0
+                self.enable_face = True
+                self.enable_body = True
+                self.face = mock.Mock(focal_length=0.0)
+                self.body = mock.Mock(
+                    mode=0,
+                    temporal=True,
+                    use_cuda_graph=True,
+                    fullbody_only=False,
+                    postprocess_joint_angle=True,
+                    focal_length=800.0,
+                )
+
+        fake_module = mock.Mock(MaxineBridgeConfig=FakeBridgeConfig)
+        g.config["Model"]["Maxine"]["model_dir"] = "."
+        g.config["Model"]["Maxine"]["focal_length"] = 0.0
+        g.config["Model"]["Maxine"]["body_focal_length"] = 800.0
+
+        cfg = maxine_adapter.create_bridge_config(fake_module, frame_size=(640, 480))
+
+        self.assertEqual(cfg.face.focal_length, 0.0)
+        self.assertEqual(cfg.body.focal_length, 800.0)
 
 
 if __name__ == "__main__":

@@ -7,7 +7,11 @@ def reset_eye():
     with g.data_lock:
         for i in [9, 10]:
             g.data["BlendShapes"][i]["e"] = True
-            g.data["BlendShapes"][i]["s"] = -g.data["BlendShapes"][i]["v"] + 0.2
+            # VRCFT/ARKit eye blink semantics are 0=open and 1=closed.
+            # The legacy +0.2 offset made a calibrated neutral face still send
+            # a partial blink, so VRChat could look closed until the user opened
+            # their eyes very wide. Reset should neutralize the current value.
+            g.data["BlendShapes"][i]["s"] = -g.data["BlendShapes"][i]["v"]
         for i in range(11, 23):
             g.data["BlendShapes"][i]["e"] = True
             g.data["BlendShapes"][i]["s"] = -g.data["BlendShapes"][i]["v"]

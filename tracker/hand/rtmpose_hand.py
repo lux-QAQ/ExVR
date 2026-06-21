@@ -11,7 +11,12 @@ import cv2
 import numpy as np
 
 import utils.globals as g
-from tracker.hand.hand import hand_pred_handling
+from tracker.hand.hand import (
+    _maxine_output_side,
+    hand_name_to_mediapipe_label,
+    hand_pred_handling,
+    mediapipe_label_to_hand_name,
+)
 from utils.perf import perf_timer
 
 try:
@@ -68,16 +73,17 @@ def maxine_hand_rois(image_shape, min_confidence: float = 0.35, scale: float = 2
     scale_x = image_w / max(1, int(source_shape[1]))
     scale_y = image_h / max(1, int(source_shape[0]))
     rois = []
-    for hand_name, wrist_idx in MAXINE_WRIST_INDEX.items():
+    for source_hand_name, wrist_idx in MAXINE_WRIST_INDEX.items():
         if wrist_idx >= len(keypoints):
             continue
         conf = float(confidence[wrist_idx]) if wrist_idx < len(confidence) else 0.0
         if conf < min_confidence:
             continue
+        hand_name = _maxine_output_side(source_hand_name)
         wx, wy = _point_xy(keypoints[wrist_idx])
         wx *= scale_x
         wy *= scale_y
-        elbow_idx = MAXINE_ELBOW_INDEX[hand_name]
+        elbow_idx = MAXINE_ELBOW_INDEX[source_hand_name]
         if elbow_idx < len(keypoints):
             ex, ey = _point_xy(keypoints[elbow_idx])
             ex *= scale_x
@@ -101,7 +107,7 @@ def previous_hand_rois(image_shape, scale: float = 1.8) -> list[HandRoi]:
         return []
     rois = []
     for hand, hand_landmarks in zip(handedness, landmarks):
-        hand_name = "Right" if hand.classification[0].label == "Left" else "Left"
+        hand_name = mediapipe_label_to_hand_name(hand.classification[0].label)
         xs = [float(point.x) * image_w for point in hand_landmarks.landmark]
         ys = [float(point.y) * image_h for point in hand_landmarks.landmark]
         if not xs or not ys:
@@ -317,7 +323,7 @@ class RTMPoseHandDetector:
             pseudo_world = self._pseudo_world_landmarks(points, roi, image_rgb.shape)
             hand_landmarks.append(SimpleNamespace(landmark=landmarks))
             world_landmarks.append(SimpleNamespace(landmark=pseudo_world))
-            label = "Right" if roi.hand_name == "Left" else "Left"
+            label = hand_name_to_mediapipe_label(roi.hand_name)
             handedness.append(SimpleNamespace(classification=[SimpleNamespace(label=label, score=float(score))]))
             self._last_rois[roi.hand_name] = (self._roi_from_points(roi.hand_name, points, image_rgb.shape), self._roi_hold_frames)
         if not hand_landmarks:

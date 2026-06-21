@@ -11,6 +11,7 @@ import queue
 import threading
 from sklearn.linear_model import LinearRegression
 from sklearn.preprocessing import PolynomialFeatures
+from tracker.hand.depth_fusion import estimate_hand_position, reset_hand_depth_fusion
 from utils.perf import perf_timer
 # from collections import deque
 
@@ -54,7 +55,7 @@ def draw_hand_landmarks(rgb_image):
         # Draw handedness (left or right hand) on the image.
         cv2.putText(
             rgb_image,
-            f"{'Right' if hand.classification[0].label == 'Left' else 'Left'}",  # Handedness label
+            f"{resolve_hand_name(mediapipe_label_to_hand_name(hand.classification[0].label), hand_landmarks, update_temporal=False)}",
             (text_x, text_y),
             cv2.FONT_HERSHEY_DUPLEX,
             FONT_SIZE,
@@ -186,10 +187,163 @@ def calculate_normalized_distance(kp1, kp2, reference_kp, points):
     ]
     avg_distance = np.mean(distances)
     width, height = compute_bounding_size(reference_kp)
-    return avg_distance / max(width, height)
+    return avg_distance / max(width, height, 1e-6)
 
 
 prev_hands = {}  # {key: {'left': landmarks, 'right': landmarks}}
+
+MAXINE_WRIST_INDEX = {"Left": 24, "Right": 25}
+
+
+def mediapipe_label_to_hand_name(label):
+    # MediaPipe Hands reports handedness in selfie/mirrored-image terms. The
+    # original ExVR pipeline therefore maps MediaPipe "Left" to ExVR semantic
+    # "Right" and MediaPipe "Right" to ExVR semantic "Left". Keep this mapping
+    # fixed; camera mirroring or VMT output fixes must not silently rewrite side
+    # identity here.
+    return "Right" if label == "Left" else "Left"
+
+
+def hand_name_to_mediapipe_label(hand_name):
+    return "Right" if hand_name == "Left" else "Left"
+
+
+def _maxine_output_side(side):
+    # Maxine BodyTrack keypoint names are already anatomical/semantic sides.
+    # They are used as a stabilizing source for hand ROI assignment, so this
+    # helper intentionally performs no runtime side swapping.
+    return side
+
+
+def _point_xy(point):
+    if hasattr(point, "x") and hasattr(point, "y"):
+        return float(point.x), float(point.y)
+    return float(point[0]), float(point[1])
+
+
+def _hand_landmark_center(hand_landmarks):
+    points = getattr(hand_landmarks, "landmark", hand_landmarks)
+    xs = [float(point.x) for point in points]
+    ys = [float(point.y) for point in points]
+    if not xs or not ys:
+        return None
+    return (min(xs) + max(xs)) * 0.5, (min(ys) + max(ys)) * 0.5
+
+
+def _maxine_wrist_points_normalized():
+    body = getattr(g, "maxine_body_result", None)
+    source_shape = getattr(g, "maxine_body_image_shape", None)
+    if body is None or not getattr(body, "detected", False) or not source_shape:
+        return {}
+
+    keypoints = list(getattr(body, "keypoints2d", []))
+    confidence = list(getattr(body, "confidence", []))
+    if not keypoints:
+        return {}
+
+    image_h = max(1, int(source_shape[0]))
+    image_w = max(1, int(source_shape[1]))
+    min_conf = float(g.config.get("Model", {}).get("Maxine", {}).get("body_confidence_hold", 0.2))
+    wrists = {}
+    for source_side, wrist_idx in MAXINE_WRIST_INDEX.items():
+        if wrist_idx >= len(keypoints):
+            continue
+        conf = float(confidence[wrist_idx]) if wrist_idx < len(confidence) else 0.0
+        if conf < min_conf:
+            continue
+        x, y = _point_xy(keypoints[wrist_idx])
+        output_side = _maxine_output_side(source_side)
+        wrists[output_side] = (x / image_w, y / image_h, conf)
+    return wrists
+
+
+def _resolve_hand_name_from_maxine(hand_landmarks):
+    if not _hand_cfg("side_resolver_use_maxine_wrist", True):
+        return None
+    center = _hand_landmark_center(hand_landmarks)
+    if center is None:
+        return None
+    wrists = _maxine_wrist_points_normalized()
+    if not wrists:
+        return None
+
+    distances = []
+    for side, (x, y, conf) in wrists.items():
+        dist = float(np.hypot(center[0] - x, center[1] - y))
+        distances.append((dist, side, conf))
+    distances.sort(key=lambda item: item[0])
+    max_dist = float(_hand_cfg("side_resolver_maxine_max_distance", 0.28))
+    margin = float(_hand_cfg("side_resolver_margin", 0.05))
+    best_dist, best_side, _ = distances[0]
+    if best_dist > max_dist:
+        return None
+    if len(distances) > 1 and (distances[1][0] - best_dist) < margin:
+        return None
+    return best_side
+
+
+def _resolve_hand_name_from_temporal(raw_hand_name, hand_landmarks):
+    if not _hand_cfg("side_resolver_use_temporal", True):
+        return None
+    history = prev_hands.get("hand_side", {})
+    if not history:
+        return None
+
+    all_keypoints = [hand_landmarks.landmark[i] for i in range(21)]
+    reference_keypoints = [hand_landmarks.landmark[i] for i in [0, 1, 17]]
+    distances = []
+    for side, previous_points in history.items():
+        dist = calculate_normalized_distance(
+            all_keypoints,
+            previous_points,
+            reference_keypoints,
+            [0, 1, 5, 9, 13, 17, 20],
+        )
+        if np.isfinite(dist):
+            distances.append((float(dist), side))
+    if not distances:
+        return None
+
+    distances.sort(key=lambda item: item[0])
+    best_dist, best_side = distances[0]
+    max_dist = float(_hand_cfg("side_resolver_temporal_max_distance", 0.55))
+    margin = float(_hand_cfg("side_resolver_margin", 0.05))
+    if best_dist > max_dist:
+        return None
+    if len(distances) > 1:
+        raw_dist = next((dist for dist, side in distances if side == raw_hand_name), None)
+        if best_side != raw_hand_name and raw_dist is not None and (raw_dist - best_dist) < margin:
+            return None
+    return best_side
+
+
+def _update_hand_side_history(hand_name, hand_landmarks):
+    prev_hands.setdefault("hand_side", {})[hand_name] = [
+        hand_landmarks.landmark[i] for i in range(21)
+    ]
+
+
+def clear_hand_side_history(hand_name):
+    history = prev_hands.get("hand_side")
+    if history:
+        history.pop(hand_name, None)
+        if not history:
+            prev_hands.pop("hand_side", None)
+
+
+def reset_hand_side_resolver():
+    prev_hands.pop("hand_side", None)
+
+
+def resolve_hand_name(raw_hand_name, hand_landmarks, update_temporal=True):
+    maxine_side = _resolve_hand_name_from_maxine(hand_landmarks)
+    temporal_side = _resolve_hand_name_from_temporal(raw_hand_name, hand_landmarks)
+    resolved = maxine_side or temporal_side or raw_hand_name
+    if update_temporal:
+        _update_hand_side_history(resolved, hand_landmarks)
+    return resolved
+
+
 def hand_is_changed(key, hand_name, hand_landmarks, change_points, change_threshold, update_flag=True):
     global prev_hands
     all_keypoints = [hand_landmarks.landmark[i] for i in range(21)]
@@ -245,19 +399,20 @@ def maxine_wrist_active(hand_name):
             and getattr(wrist_state, "enabled", False)
         )
 
-def write_hand_output(hand_name, wrist_rot, hand_position, fingers, rotation_changed, position_changed):
+def write_hand_output(hand_name, wrist_rot, hand_position, fingers, rotation_changed, position_changed, force_position_write=False):
     is_left = hand_name == "Left"
     rot_indices = (73, 74, 75) if is_left else (79, 80, 81)
     pos_indices = (70, 71, 72) if is_left else (76, 77, 78)
     finger_indices = (82, 83, 84, 85, 86) if is_left else (87, 88, 89, 90, 91)
     data_prefix = "LeftHand" if is_left else "RightHand"
+    wrist_state_active = maxine_wrist_active(hand_name)
+    should_write_position = force_position_write or (position_changed and not wrist_state_active)
     with g.data_lock:
-        wrist_state_active = maxine_wrist_active(hand_name)
         if g.config["Smoothing"]["enable"]:
             if rotation_changed:
                 for offset, value in zip(rot_indices, wrist_rot):
                     g.latest_data[offset] = value
-            if position_changed and not wrist_state_active:
+            if should_write_position:
                 if not g.config["Tracking"]["Pose"]["enable"]:
                     g.latest_data[pos_indices[0]] = hand_position[0]
                     g.latest_data[pos_indices[1]] = hand_position[1]
@@ -268,7 +423,7 @@ def write_hand_output(hand_name, wrist_rot, hand_position, fingers, rotation_cha
             if rotation_changed:
                 for idx, value in enumerate(wrist_rot):
                     g.data[f"{data_prefix}Rotation"][idx]["v"] = value
-            if position_changed and not wrist_state_active:
+            if should_write_position:
                 if not g.config["Tracking"]["Pose"]["enable"]:
                     g.data[f"{data_prefix}Position"][0]["v"] = hand_position[0]
                     g.data[f"{data_prefix}Position"][1]["v"] = hand_position[1]
@@ -282,6 +437,8 @@ def write_hand_output(hand_name, wrist_rot, hand_position, fingers, rotation_cha
             g.controller.right_hand.enable = True
 
 def reset_hand_output(hand_name):
+    clear_hand_side_history(hand_name)
+    reset_hand_depth_fusion(hand_name)
     is_left = hand_name == "Left"
     rot_indices = (73, 74, 75) if is_left else (79, 80, 81)
     pos_indices = (70, 71, 72) if is_left else (76, 77, 78)
@@ -328,7 +485,7 @@ def hand_pred_handling(detection_result):
         if len(detection_result.multi_handedness)==2:
             hands=detection_result.multi_handedness
             if hands[0].classification[0].label == hands[1].classification[0].label:
-                hand_name = "Right" if hands[0].classification[0].label == "Left" else "Left"
+                hand_name = mediapipe_label_to_hand_name(hands[0].classification[0].label)
                 _,avg_distance_0,_ = hand_is_changed("hand_change", hand_name, detection_result.multi_hand_landmarks[0],
                                                        [0,1,17],
                                                        0, False)
@@ -343,15 +500,18 @@ def hand_pred_handling(detection_result):
         for idx, (hand, hand_landmarks, hand_world_landmarks) in enumerate(
                 zip(detection_result.multi_handedness, detection_result.multi_hand_landmarks,
                     detection_result.multi_hand_world_landmarks)):
-            hand_name = "Right" if hand.classification[0].label == "Left" else "Left"
+            raw_hand_name = mediapipe_label_to_hand_name(hand.classification[0].label)
             if same_hand_flag == idx:
                 continue
             else:
-                _,_,_ = hand_is_changed("hand_change", hand_name, hand_landmarks,
+                _,_,_ = hand_is_changed("hand_change", raw_hand_name, hand_landmarks,
                                                        [0,1,17],
                                                        0)
             hand_confidence = float(hand.classification[0].score)
-            if hand_confidence < g.config["Tracking"]["Hand"]["hand_confidence"] or (g.config["Tracking"]["LeftController"]["enable"] and hand_name=="Left") or (g.config["Tracking"]["RightController"]["enable"] and hand_name=="Right"):
+            if hand_confidence < g.config["Tracking"]["Hand"]["hand_confidence"]:
+                continue
+            hand_name = resolve_hand_name(raw_hand_name, hand_landmarks)
+            if (g.config["Tracking"]["LeftController"]["enable"] and hand_name=="Left") or (g.config["Tracking"]["RightController"]["enable"] and hand_name=="Right"):
                 continue
             if hand_name == "Left":
                 hand_detection_counts["Left"] += 2
@@ -378,6 +538,11 @@ def hand_pred_handling(detection_result):
                     g.data["HeadImagePosition"][1]["v"],
                     g.data["HeadImagePosition"][2]["v"],
                 ]
+            # Match original ExVR's MediaPipe hand position convention:
+            # HeadImagePosition - MCP(9). Because image X grows to the viewer's
+            # right, this makes a hand to the viewer's right produce negative X.
+            # The Maxine wrist path mirrors the same convention with a negative
+            # body X scale in maxine_adapter._body_position().
             hand_position = np.asarray(head_image_position) - image_hand_pose[9]
             hand_position[:2] *= [g.config["Tracking"]["Hand"]["x_scalar"], g.config["Tracking"]["Hand"]["y_scalar"]]
             # hand_distance_temp=np.linalg.norm(np.array(image_hand_pose[1][:2]) - np.array(image_hand_pose[2][:2]))
@@ -414,6 +579,8 @@ def hand_pred_handling(detection_result):
                 hand_distance = np.clip(hand_distance, -0.8, 0.0)
 
             hand_position[2] = hand_distance
+            fused_position = estimate_hand_position(hand_name, hand_position, image_hand_pose)
+            hand_position = fused_position.position
 
             position_change_flag,_,swap_flag = hand_is_changed("position",hand_name,hand_landmarks,g.config["Tracking"]["Hand"]["position_change_points"],g.config["Tracking"]["Hand"]["position_change_threshold"])
             with g.data_lock:
@@ -473,6 +640,7 @@ def hand_pred_handling(detection_result):
                 (finger_0, finger_1, finger_2, finger_3, finger_4),
                 rotation_change_flag,
                 position_change_flag,
+                fused_position.force_position_write,
             )
 
     if hand_detection_counts["Left"] <= g.config["Tracking"]["Hand"]["hand_detection_lower_threshold"] and \

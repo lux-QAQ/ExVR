@@ -7,15 +7,24 @@ from typing import Tuple
 import utils.globals as g
 
 MAXINE_BODY_SKELETON = (
-    (3, 6),
-    (6, 20),
-    (6, 21),
-    (20, 21),
-    (20, 22),
-    (22, 24),
-    (21, 23),
-    (23, 25),
+    (3, 6, (0, 255, 0)),
+    (6, 20, (0, 0, 255)),
+    (20, 22, (0, 0, 255)),
+    (22, 24, (0, 0, 255)),
+    (6, 21, (255, 0, 0)),
+    (21, 23, (255, 0, 0)),
+    (23, 25, (255, 0, 0)),
+    (20, 21, (0, 255, 0)),
 )
+
+MAXINE_BODY_LABELS = {
+    20: "LeftShoulder",
+    21: "RightShoulder",
+    22: "LeftElbow",
+    23: "RightElbow",
+    24: "LeftWrist",
+    25: "RightWrist",
+}
 
 
 def _point_xy(point):
@@ -73,7 +82,8 @@ def draw_pose_landmarks(rgb_image):
                     x *= scale_x
                     y *= scale_y
                     cv2.circle(rgb_image, (int(x), int(y)), 2, (0, 255, 0), -1)
-            for u, v in MAXINE_BODY_SKELETON:
+            label_points = {}
+            for u, v, color in MAXINE_BODY_SKELETON:
                 if u < len(keypoints) and v < len(keypoints):
                     score_u = scores[u] if u < len(scores) else 0.0
                     score_v = scores[v] if v < len(scores) else 0.0
@@ -84,7 +94,24 @@ def draw_pose_landmarks(rgb_image):
                         uy *= scale_y
                         vx *= scale_x
                         vy *= scale_y
-                        cv2.line(rgb_image, (int(ux), int(uy)), (int(vx), int(vy)), (0, 255, 255), 1)
+                        cv2.line(rgb_image, (int(ux), int(uy)), (int(vx), int(vy)), color, 1)
+                        label_points[u] = (int(ux), int(uy))
+                        label_points[v] = (int(vx), int(vy))
+            for idx in (24, 25):
+                if idx not in label_points:
+                    continue
+                x, y = label_points[idx]
+                color = (0, 0, 255) if idx == 24 else (255, 0, 0)
+                cv2.putText(
+                    rgb_image,
+                    MAXINE_BODY_LABELS[idx],
+                    (x + 4, y - 4),
+                    cv2.FONT_HERSHEY_DUPLEX,
+                    0.4,
+                    color,
+                    1,
+                    cv2.LINE_AA,
+                )
             return rgb_image
 
         keypoints_image = g.pose_landmarks[0]

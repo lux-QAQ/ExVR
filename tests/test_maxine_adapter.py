@@ -4,6 +4,8 @@ import copy
 import unittest
 from types import SimpleNamespace
 
+from scipy.spatial.transform import Rotation as R
+
 import utils.globals as g
 from tracker.maxine import maxine_adapter
 
@@ -72,11 +74,18 @@ class MaxineAdapterTests(unittest.TestCase):
             landmarks3d=landmarks3d,
         )
 
+    def _fake_face_result_with_rotation(self, xyz_degrees: tuple[float, float, float]):
+        result = self._fake_face_result()
+        qx, qy, qz, qw = R.from_euler("xyz", xyz_degrees, degrees=True).as_quat()
+        result.head_rotation = SimpleNamespace(x=qx, y=qy, z=qz, w=qw)
+        return result
+
     def _fake_body_result(self, confidence_value: float = 0.8, detected: bool = True):
         keypoints3d = [_point3(0.0, 0.0, 0.0) for _ in range(34)]
         keypoints2d = [_point2(0.0, 0.0) for _ in range(34)]
         joint_angles = [SimpleNamespace(x=0.0, y=0.0, z=0.0, w=1.0) for _ in range(34)]
         confidence = [0.0] * 34
+        keypoints3d[3] = _point3(0.0, 20.0, 990.0)
         keypoints3d[6] = _point3(0.0, 0.0, 1000.0)
         keypoints3d[20] = _point3(100.0, 50.0, 980.0)
         keypoints3d[21] = _point3(-100.0, 50.0, 980.0)
@@ -84,7 +93,7 @@ class MaxineAdapterTests(unittest.TestCase):
         keypoints3d[23] = _point3(-200.0, 120.0, 950.0)
         keypoints3d[24] = _point3(250.0, 150.0, 940.0)
         keypoints3d[25] = _point3(-250.0, 150.0, 940.0)
-        for idx in (20, 21, 22, 23, 24, 25):
+        for idx in (3, 20, 21, 22, 23, 24, 25):
             confidence[idx] = confidence_value
         return SimpleNamespace(
             detected=detected,
@@ -133,20 +142,45 @@ class MaxineAdapterTests(unittest.TestCase):
         self.assertAlmostEqual(g.latest_data[114], 0.5)
         self.assertAlmostEqual(g.latest_data[115], 0.5)
 
+    def test_apply_maxine_face_uses_maxine_head_rotation_scale(self) -> None:
+        g.config["Smoothing"]["enable"] = False
+        g.config["Tracking"]["Head"]["enable"] = True
+        g.config["Tracking"]["Head"]["yaw_rotation_scalar"] = 1.0
+        g.config["Tracking"]["Head"]["pitch_rotation_scalar"] = 1.0
+        g.config["Tracking"]["Head"]["roll_rotation_scalar"] = 1.0
+        g.config["Model"]["Maxine"].setdefault("Head", {})["rotation_scale"] = [1.0, -1.0, -1.0]
+        g.config["Model"]["Maxine"]["Head"]["rotation_offset"] = [0.0, 0.0, 0.0]
+
+        maxine_adapter.apply_maxine_face(self._fake_face_result_with_rotation((10.0, 20.0, 30.0)), (480, 640, 3))
+
+        self.assertAlmostEqual(g.data["Rotation"][0]["v"], 20.0)
+        self.assertAlmostEqual(g.data["Rotation"][1]["v"], -10.0)
+        self.assertAlmostEqual(g.data["Rotation"][2]["v"], -30.0)
+
+    def test_apply_maxine_face_uses_fixed_head_coordinate_mapping(self) -> None:
+        g.config["Smoothing"]["enable"] = False
+        g.config["Tracking"]["Head"]["enable"] = True
+
+        maxine_adapter.apply_maxine_face(self._fake_face_result(), (480, 640, 3))
+
+        self.assertAlmostEqual(g.data["Position"][0]["v"], -2.0)
+        self.assertAlmostEqual(g.data["Position"][1]["v"], 4.0)
+        self.assertAlmostEqual(g.data["Position"][2]["v"], 3.0)
+
     def test_apply_maxine_body_writes_tracker_state_and_data(self) -> None:
         g.config["Tracking"].setdefault("Body", {})["enable"] = True
-        g.config["Model"].setdefault("Maxine", {})["body_position_scale"] = [0.001, -0.001, -0.001]
+        g.config["Model"].setdefault("Maxine", {})["body_position_scale"] = [-0.001, -0.001, 0.001]
         g.config["Model"]["Maxine"]["body_position_offset"] = [0.0, 0.0, 0.0]
 
         maxine_adapter.apply_maxine_body(self._fake_body_result())
 
         left_shoulder = g.maxine_body_trackers["LeftShoulder"]
         self.assertTrue(left_shoulder.enabled)
-        self.assertAlmostEqual(left_shoulder.position[0], 0.1)
+        self.assertAlmostEqual(left_shoulder.position[0], -0.1)
         self.assertAlmostEqual(left_shoulder.position[1], -0.05)
-        self.assertAlmostEqual(left_shoulder.position[2], 0.02)
+        self.assertAlmostEqual(left_shoulder.position[2], -0.02)
         self.assertEqual(left_shoulder.rotation, (0.0, 0.0, 0.0, 1.0))
-        self.assertAlmostEqual(g.data["LeftShoulderPosition"][0]["v"], 0.1)
+        self.assertAlmostEqual(g.data["LeftShoulderPosition"][0]["v"], -0.1)
         self.assertAlmostEqual(g.data["LeftShoulderRotation"][3]["v"], 1.0)
         self.assertIs(g.pose_landmarks, g.maxine_body_result)
 
@@ -172,9 +206,54 @@ class MaxineAdapterTests(unittest.TestCase):
         maxine_adapter.apply_maxine_body(self._fake_body_result())
 
         self.assertTrue(g.maxine_body_trackers["LeftWrist"].enabled)
-        self.assertAlmostEqual(g.data["LeftHandPosition"][0]["v"], 0.25)
+        self.assertTrue(g.maxine_body_trackers["RightWrist"].enabled)
+        self.assertAlmostEqual(g.data["LeftHandPosition"][0]["v"], -0.25)
         self.assertAlmostEqual(g.data["LeftHandPosition"][1]["v"], -0.15)
-        self.assertAlmostEqual(g.data["LeftHandPosition"][2]["v"], 0.06)
+        self.assertAlmostEqual(g.data["LeftHandPosition"][2]["v"], -0.06)
+        self.assertAlmostEqual(g.data["RightHandPosition"][0]["v"], 0.25)
+
+    def test_maxine_body_x_axis_matches_original_mediapipe_hand_convention(self) -> None:
+        g.config["Tracking"].setdefault("Body", {})["enable"] = True
+        g.config["Tracking"]["Hand"]["use_maxine_wrist_position"] = True
+        g.config["Smoothing"]["enable"] = False
+
+        maxine_adapter.apply_maxine_body(self._fake_body_result())
+
+        self.assertAlmostEqual(g.maxine_body_trackers["LeftShoulder"].position[0], -0.1)
+        self.assertAlmostEqual(g.maxine_body_trackers["RightShoulder"].position[0], 0.1)
+        self.assertAlmostEqual(g.data["LeftHandPosition"][0]["v"], -0.25)
+        self.assertAlmostEqual(g.data["RightHandPosition"][0]["v"], 0.25)
+
+    def test_apply_maxine_body_can_write_optional_chest_and_wrist_trackers(self) -> None:
+        g.config["Tracking"].setdefault("Body", {})["enable"] = True
+        g.config["Tracking"]["Body"]["send_chest"] = True
+        g.config["Tracking"]["Body"]["send_wrists"] = True
+        g.config["Model"].setdefault("Maxine", {})["body_position_scale"] = [-0.001, -0.001, -0.001]
+        g.config["Model"]["Maxine"]["body_position_offset"] = [0.0, 0.0, 0.0]
+
+        maxine_adapter.apply_maxine_body(self._fake_body_result())
+
+        self.assertTrue(g.maxine_body_trackers["Chest"].enabled)
+        self.assertTrue(g.maxine_body_trackers["LeftWrist"].enabled)
+        self.assertTrue(g.maxine_body_trackers["RightWrist"].enabled)
+        self.assertAlmostEqual(g.data["ChestPosition"][1]["v"], -0.02)
+        self.assertAlmostEqual(g.data["LeftWristPosition"][0]["v"], -0.25)
+        self.assertAlmostEqual(g.data["RightWristPosition"][0]["v"], 0.25)
+
+    def test_flip_x_does_not_swap_maxine_body_semantic_sides(self) -> None:
+        g.config["Setting"]["flip_x"] = True
+        g.config["Tracking"].setdefault("Body", {})["enable"] = True
+        g.config["Tracking"]["Body"]["send_wrists"] = True
+        g.config["Model"].setdefault("Maxine", {})["body_position_scale"] = [-0.001, -0.001, 0.001]
+        g.config["Model"]["Maxine"]["body_position_offset"] = [0.0, 0.0, 0.0]
+
+        maxine_adapter.apply_maxine_body(self._fake_body_result())
+
+        self.assertTrue(g.maxine_body_trackers["LeftWrist"].enabled)
+        self.assertTrue(g.maxine_body_trackers["RightWrist"].enabled)
+        self.assertAlmostEqual(g.data["LeftWristPosition"][0]["v"], -0.25)
+        self.assertAlmostEqual(g.data["RightWristPosition"][0]["v"], 0.25)
+        self.assertAlmostEqual(g.data["RightWristPosition"][2]["v"], -0.06)
 
 
 if __name__ == "__main__":

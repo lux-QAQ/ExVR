@@ -21,6 +21,7 @@ HEAD_ROTATION_OFFSET = 67
 HEAD_IMAGE_POSITION_OFFSET = 114
 
 BODY_TRACKER_KEYPOINTS = {
+    "Chest": 3,
     "LeftShoulder": 20,
     "RightShoulder": 21,
     "LeftElbow": 22,
@@ -169,7 +170,7 @@ def create_bridge_config(
     bridge_cfg.body.use_cuda_graph = bool(maxine_cfg.get("use_cuda_graph", True))
     bridge_cfg.body.fullbody_only = bool(maxine_cfg.get("body_fullbody_only", False))
     bridge_cfg.body.postprocess_joint_angle = bool(maxine_cfg.get("body_postprocess_joint_angle", True))
-    bridge_cfg.body.focal_length = float(maxine_cfg.get("focal_length", bridge_cfg.body.focal_length))
+    bridge_cfg.body.focal_length = float(maxine_cfg.get("body_focal_length", bridge_cfg.body.focal_length))
     return bridge_cfg
 
 
@@ -235,16 +236,30 @@ def _quat_to_yaw_pitch_roll(quat) -> tuple[float, float, float]:
     return float(yaw), float(pitch), float(roll)
 
 
+def _config_vector(cfg: dict[str, Any], key: str, default: list[float], length: int) -> list[float]:
+    values = list(cfg.get(key, default))
+    if len(values) < length:
+        values.extend(default[len(values):length])
+    return [float(value) for value in values[:length]]
+
+
 def _map_head(face_result, image_width: int, image_height: int) -> tuple[tuple[float, float, float], tuple[float, float, float], tuple[float, float, float]]:
     head_cfg = g.config["Tracking"]["Head"]
     maxine_head_cfg = g.config.get("Model", {}).get("Maxine", {}).get("Head", {})
-    position_scale = maxine_head_cfg.get("position_scale", [1.0, 1.0, 1.0])
-    position_offset = maxine_head_cfg.get("position_offset", [0.0, 0.0, 0.0])
-    rotation_offset = maxine_head_cfg.get("rotation_offset", [0.0, 0.0, 0.0])
+    position_scale = _config_vector(maxine_head_cfg, "position_scale", [1.0, 1.0, 1.0], 3)
+    position_offset = _config_vector(maxine_head_cfg, "position_offset", [0.0, 0.0, 0.0], 3)
+    rotation_scale = _config_vector(maxine_head_cfg, "rotation_scale", [1.0, -1.0, -1.0], 3)
+    rotation_offset = _config_vector(maxine_head_cfg, "rotation_offset", [0.0, 0.0, 0.0], 3)
 
     tx = float(face_result.head_translation.x)
     ty = float(face_result.head_translation.y)
     tz = float(face_result.head_translation.z)
+    # Fixed Maxine-head to ExVR-head coordinate mapping:
+    #   ExVR X = -Maxine X, ExVR Y = -Maxine Z, ExVR Z = Maxine Y.
+    # This is a head-space axis conversion, not a left/right side swap. The
+    # same principle applies to rotations below: keep the mapping centralized
+    # here so hand/body side semantics cannot be accidentally changed by face
+    # calibration options.
     head_position = (
         (-tx * head_cfg.get("x_scalar", 1.0) * position_scale[0]) + position_offset[0],
         (-tz * head_cfg.get("z_scalar", 1.0) * position_scale[1]) + position_offset[1],
@@ -253,9 +268,9 @@ def _map_head(face_result, image_width: int, image_height: int) -> tuple[tuple[f
 
     yaw, pitch, roll = _quat_to_yaw_pitch_roll(face_result.head_rotation)
     head_rotation = (
-        (yaw * head_cfg.get("yaw_rotation_scalar", 1.0)) + rotation_offset[0],
-        (pitch * head_cfg.get("pitch_rotation_scalar", 1.0)) + rotation_offset[1],
-        (roll * head_cfg.get("roll_rotation_scalar", 1.0)) + rotation_offset[2],
+        (yaw * rotation_scale[0] * head_cfg.get("yaw_rotation_scalar", 1.0)) + rotation_offset[0],
+        (pitch * rotation_scale[1] * head_cfg.get("pitch_rotation_scalar", 1.0)) + rotation_offset[1],
+        (roll * rotation_scale[2] * head_cfg.get("roll_rotation_scalar", 1.0)) + rotation_offset[2],
     )
 
     if face_result.boxes:
@@ -359,6 +374,7 @@ def apply_maxine_face(face_result, image_shape: tuple[int, int, int] | tuple[int
 
         g.maxine_face_landmarks = [maxine_landmarks] if maxine_landmarks is not None else None
         g.maxine_face_result = face_result
+        g.maxine_face_image_shape = image_shape
         g.face_version += 1
 
 
@@ -387,6 +403,13 @@ def _quat_tuple(quat) -> tuple[float, float, float, float]:
 def _body_position(point, anchor, scale: list[float], offset: list[float]) -> tuple[float, float, float]:
     px, py, pz = _vec3_tuple(point)
     ax, ay, az = _vec3_tuple(anchor)
+    # Keep Maxine wrists compatible with the original MediaPipe hand formula:
+    #   original hand X = HeadImagePosition.x - hand_mcp_9.x
+    # Since camera/image X increases to the viewer's right, a point on the
+    # viewer's right side becomes negative X. The default body_position_scale[0]
+    # is therefore negative. Do not compensate by swapping VMT hand indices or
+    # Maxine semantic sides; those represent identity, while this scale represents
+    # coordinate conversion.
     return (
         (px - ax) * float(scale[0]) + float(offset[0]),
         (py - ay) * float(scale[1]) + float(offset[1]),
@@ -401,8 +424,8 @@ def _body_config() -> dict[str, Any]:
         "confidence_hold": float(maxine_cfg.get("body_confidence_hold", 0.20)),
         "hold_frames": int(maxine_cfg.get("body_hold_frames", 12)),
         "anchor_keypoint": int(maxine_cfg.get("body_anchor_keypoint", 6)),
-        "position_scale": list(maxine_cfg.get("body_position_scale", [0.001, -0.001, -0.001])),
-        "position_offset": list(maxine_cfg.get("body_position_offset", [0.0, 0.0, 0.0])),
+        "position_scale": _config_vector(maxine_cfg, "body_position_scale", [-0.001, -0.001, 0.001], 3),
+        "position_offset": _config_vector(maxine_cfg, "body_position_offset", [0.0, 0.0, 0.0], 3),
     }
 
 
@@ -410,6 +433,8 @@ def _should_send_tracker(name: str) -> bool:
     body_cfg = g.config.get("Tracking", {}).get("Body", {})
     if not body_cfg.get("enable", False):
         return False
+    if name == "Chest":
+        return body_cfg.get("send_chest", False)
     if "Shoulder" in name:
         return body_cfg.get("send_shoulders", True)
     if "Elbow" in name:
@@ -471,7 +496,10 @@ def apply_maxine_body(body_result, image_shape: tuple[int, int, int] | tuple[int
 
     anchor = keypoints3d[anchor_idx]
     next_state: dict[str, BodyTrackerState] = {}
-    for name, keypoint_idx in BODY_TRACKER_KEYPOINTS.items():
+    for source_name, keypoint_idx in BODY_TRACKER_KEYPOINTS.items():
+        # BodyTrackApp/Maxine keypoint names are semantic body sides. Preserve
+        # those names all the way to ExVR data keys; only coordinates are mapped.
+        name = source_name
         current = _body_state.get(name, BodyTrackerState())
         if keypoint_idx >= len(keypoints3d) or not _should_send_tracker(name):
             current.enabled = False
