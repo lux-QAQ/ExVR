@@ -212,6 +212,6 @@ __marimo__/
 
 
 
-models\mano_v1_2\*
+models/mano_v1_2/*
 
-*\cxx\example\oldversion\*
+/cxx/example/oldversion/
